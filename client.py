@@ -21,14 +21,35 @@ BROKER = "broker.emqx.io"
 VALS = {chess.PAWN: 1, chess.KNIGHT: 3, chess.BISHOP: 3, chess.ROOK: 5, chess.QUEEN: 9}
 
 pygame.init()
-screen = pygame.display.set_mode((WIDTH, HEIGHT))
+display_surf = pygame.display.set_mode((0, 0), pygame.FULLSCREEN)
+screen = pygame.Surface((WIDTH, HEIGHT))
+is_fullscreen = True
 pygame.display.set_caption("Chess Pro")
 clock = pygame.time.Clock()
+
 font_xs = pygame.font.SysFont("segoeui", 13, bold=True)
 font_sm = pygame.font.SysFont("segoeui", 15, bold=True)
 font_md = pygame.font.SysFont("segoeui", 21, bold=True)
 font_lg = pygame.font.SysFont("segoeui", 34, bold=True)
 font_xl = pygame.font.SysFont("segoeui", 44, bold=True)
+
+def get_scale_rect():
+    dw, dh = display_surf.get_size()
+    scale = min(dw / WIDTH, dh / HEIGHT)
+    nw, nh = int(WIDTH * scale), int(HEIGHT * scale)
+    return pygame.Rect((dw - nw) // 2, (dh - nh) // 2, nw, nh), scale
+
+def map_mouse_pos(pos):
+    rect, scale = get_scale_rect()
+    return (int((pos[0] - rect.x) / scale), int((pos[1] - rect.y) / scale))
+
+def toggle_fullscreen():
+    global display_surf, is_fullscreen
+    is_fullscreen = not is_fullscreen
+    if is_fullscreen:
+        display_surf = pygame.display.set_mode((0, 0), pygame.FULLSCREEN)
+    else:
+        display_surf = pygame.display.set_mode((WIDTH, HEIGHT))
 
 class ChessApp:
     def __init__(self):
@@ -47,14 +68,12 @@ class ChessApp:
                 pass
             self.update_toast_until = pygame.time.get_ticks() + 5000
 
-        # Верхние кнопки
         self.btn_top_theme = Button(30, 8, 105, 32, "Доска", font_xs)
         self.btn_top_sound = Button(142, 8, 92, 32, "Звук: Вкл", font_xs)
         self.btn_top_hint = Button(241, 8, 95, 32, "Подсказка", font_xs, color=(55, 95, 145))
         self.btn_top_restart = Button(502, 8, 80, 32, "Заново", font_xs)
         self.btn_top_menu = Button(588, 8, 82, 32, "В меню", font_xs, color=(150, 55, 55))
 
-        # Кнопки конца игры и режима тренера
         self.btn_review = Button(WIDTH // 2 - 215, BOARD_Y + 410, 205, 46, "Анализ с тренером", font_sm, color=(45, 125, 165))
         self.btn_rematch = Button(WIDTH // 2 + 10, BOARD_Y + 410, 205, 46, "Сыграть ещё раз", font_sm)
         self.btn_rev_prev = Button(BOARD_X + BOARD_SIZE - 215, BOARD_Y + BOARD_SIZE + 54, 100, 34, "< Назад", font_xs)
@@ -84,7 +103,6 @@ class ChessApp:
         self.bot_thinking = False
         self.check_banner_until = 0
 
-        # История разметки ходов и режим тренера
         self.move_reviews = []
         self.review_mode = False
         self.review_step = 0
@@ -98,7 +116,6 @@ class ChessApp:
         elif "KNIGHT" in self.lobby.active_cheats:
             for sq in range(8, 16):
                 self.board.set_piece_at(sq, chess.Piece(chess.KNIGHT, chess.WHITE))
-
     def send_cloud(self, text):
         if self.mqtt_client and self.topic:
             self.mqtt_client.publish(self.topic, f"{self.my_id}:{text}")
@@ -173,6 +190,7 @@ class ChessApp:
             except Exception:
                 pass
             self.mqtt_client = None
+
     def sq_to_coords(self, sq):
         c, r = chess.square_file(sq), 7 - chess.square_rank(sq)
         if self.player_color == chess.BLACK:
@@ -217,7 +235,6 @@ class ChessApp:
         self.selected_sq = None
         self.valid_moves = []
 
-        # Записываем ход в список обзора и запускаем фоновую оценку тренера
         entry = {
             "move": move, "color": mover_color, "fen_after": self.board.fen(),
             "tag": "...", "name": "Оценка...", "badge_col": (120, 120, 120),
@@ -248,7 +265,6 @@ class ChessApp:
 
         if send_net and self.lobby.mode == "ONLINE":
             self.send_cloud(move.uci())
-
     def request_hint(self):
         if self.hint_move or self.board.is_game_over() or self.animating or self.review_mode:
             return
@@ -344,6 +360,7 @@ class ChessApp:
         pygame.draw.rect(screen, bg_col, clk_rect, border_radius=8)
         t_surf = font_md.render(fmt, True, txt_col)
         screen.blit(t_surf, (clk_rect.centerx - t_surf.get_width() // 2, clk_rect.centery - t_surf.get_height() // 2))
+
     def draw_game(self):
         screen.fill((34, 32, 30))
         if self.state == "WAITING":
@@ -357,7 +374,6 @@ class ChessApp:
             self.btn_top_menu.draw(screen)
             return
 
-        # Выбираем, какую доску показывать: текущую или шаг из обзора с тренером
         active_rev = None
         if self.review_mode and self.move_reviews:
             active_rev = self.move_reviews[self.review_step]
@@ -430,7 +446,6 @@ class ChessApp:
             s = pygame.Surface((SQ_SIZE, SQ_SIZE), pygame.SRCALPHA)
             s.fill((*high_col, 190))
             screen.blit(s, self.sq_to_coords(self.selected_sq))
-
         is_mate = disp_board.is_checkmate()
         if disp_board.is_check() or is_mate:
             king_sq = disp_board.king(disp_board.turn)
@@ -473,7 +488,6 @@ class ChessApp:
                 cy = st_pos[1] + (en_pos[1] - st_pos[1]) * t
                 draw_piece_graphic(screen, sym, cx, cy, SQ_SIZE)
 
-        # Значок оценки хода (!!, ★, ✓, ?!, ?, ??) в углу клетки
         if active_rev and disp_move and (not self.animating or self.review_mode):
             bx, by = self.sq_to_coords(disp_move.to_square)
             pygame.draw.circle(screen, active_rev["badge_col"], (bx + SQ_SIZE - 14, by + 14), 13)
@@ -481,11 +495,9 @@ class ChessApp:
             t_tag = font_xs.render(active_rev["tag"], True, (255, 255, 255))
             screen.blit(t_tag, (bx + SQ_SIZE - 14 - t_tag.get_width() // 2, by + 14 - t_tag.get_height() // 2))
 
-        # Стрелка лучшего хода в режиме анализа с тренером
         if self.review_mode and active_rev and active_rev["best"]:
             self.draw_arrow(active_rev["best"].from_square, active_rev["best"].to_square, (129, 182, 76))
 
-        # Нижняя панель: либо карточка Тренера (в режиме анализа), либо плашка игрока
         if self.review_mode and active_rev:
             coach_box = pygame.Rect(BOARD_X, BOARD_Y + BOARD_SIZE + 8, BOARD_SIZE, 82)
             pygame.draw.rect(screen, (42, 40, 37), coach_box, border_radius=10)
@@ -507,13 +519,13 @@ class ChessApp:
             chk_txt = font_lg.render("ШАХ!", True, (255, 220, 40))
             screen.blit(chk_txt, (chk_box.centerx - chk_txt.get_width() // 2, chk_box.centery - chk_txt.get_height() // 2))
 
-            if self.promo_move:
-                box = pygame.Rect(WIDTH // 2 - 180, BOARD_Y + 260, 360, 110)
-                pygame.draw.rect(screen, (32, 30, 28), box, border_radius=12)
-                pygame.draw.rect(screen, (129, 182, 76), box, 2, border_radius=12)
-                for idx, sym in enumerate(['Q', 'R', 'B', 'N']):
-                    s_draw = sym if self.board.turn == chess.WHITE else sym.lower()
-                    draw_piece_graphic(screen, s_draw, box.x + 18 + idx * 82, box.y + 15, 76)
+        if self.promo_move:
+            box = pygame.Rect(WIDTH // 2 - 180, BOARD_Y + 260, 360, 110)
+            pygame.draw.rect(screen, (32, 30, 28), box, border_radius=12)
+            pygame.draw.rect(screen, (129, 182, 76), box, 2, border_radius=12)
+            for idx, sym in enumerate(['Q', 'R', 'B', 'N']):
+                s_draw = sym if self.board.turn == chess.WHITE else sym.lower()
+                draw_piece_graphic(screen, s_draw, box.x + 18 + idx * 82, box.y + 15, 76)
 
         big_title = None
         sub_title = self.timeout_winner
@@ -556,7 +568,14 @@ class ChessApp:
                 self.btn_review.draw(screen, True)
             if self.lobby.mode != "ONLINE":
                 self.btn_rematch.draw(screen)
+
     def handle_event(self, event):
+        if event.type == pygame.KEYDOWN and event.key == pygame.K_F11:
+            toggle_fullscreen()
+            return
+        if event.type == pygame.MOUSEBUTTONDOWN:
+            event = pygame.event.Event(event.type, button=event.button, pos=map_mouse_pos(event.pos))
+
         if self.state == "LOBBY":
             res = self.lobby.handle_event(event)
             if res == "START":
@@ -604,6 +623,7 @@ class ChessApp:
                     elif self.btn_rev_next.clicked(pos) and self.review_step < len(self.move_reviews) - 1:
                         self.review_step += 1
                     return
+                if (self.board.is_game_over() or self.timeout_winner) and self.move_reviews and self.btn_review.clicked(pos):
                 if (self.board.is_game_over() or self.timeout_winner) and self.move_reviews and self.btn_review.clicked(pos):
                     self.review_mode = True
                     self.review_step = 0
@@ -659,6 +679,10 @@ def main():
             t_msg = font_sm.render("Установлена новая версия игры!", True, (255, 255, 255))
             screen.blit(t_msg, (toast.centerx - t_msg.get_width() // 2, toast.centery - t_msg.get_height() // 2))
 
+        display_surf.fill((20, 19, 18))
+        rect, _ = get_scale_rect()
+        scaled = pygame.transform.smoothscale(screen, (rect.width, rect.height))
+        display_surf.blit(scaled, rect.topleft)
         pygame.display.flip()
 
 if __name__ == "__main__":
