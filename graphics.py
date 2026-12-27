@@ -31,6 +31,15 @@ class Button:
     def clicked(self, pos):
         return self.rect.collidepoint(pos)
 
+def _curve(p0, p1, p2, steps=12):
+    pts = []
+    for i in range(steps + 1):
+        t = i / steps
+        x = (1 - t)**2 * p0[0] + 2 * (1 - t) * t * p1[0] + t**2 * p2[0]
+        y = (1 - t)**2 * p0[1] + 2 * (1 - t) * t * p1[1] + t**2 * p2[1]
+        pts.append((x, y))
+    return pts
+
 def draw_piece_graphic(surface, piece_symbol, x, y, size):
     key = (piece_symbol, size)
     if key not in _PIECE_CACHE:
@@ -39,77 +48,122 @@ def draw_piece_graphic(surface, piece_symbol, x, y, size):
         surf = pygame.Surface((big, big), pygame.SRCALPHA)
         is_white = piece_symbol.isupper()
         p_type = piece_symbol.lower()
+        is_mini = size <= 36
 
-        fill = (252, 251, 248) if is_white else (46, 44, 42)
-        outline = (42, 40, 38) if is_white else (22, 21, 20)
-        detail = (60, 58, 55) if is_white else (220, 218, 215)
-        lw = 5
+        fill = (252, 250, 245) if is_white else (48, 46, 43)
+        outline = (42, 40, 38) if is_white else (24, 23, 22)
+        detail = (55, 52, 48) if is_white else (225, 223, 218)
+        lw = 8 if is_mini else 5
 
         cx, cy = big // 2, big // 2
-        s = big * 0.42
+        s = big * 0.43
 
-        # Мягкая тень под фигурой
-        pygame.draw.ellipse(surf, (0, 0, 0, 48), (big * 0.18, big * 0.78, big * 0.64, big * 0.13))
+        if not is_mini:
+            pygame.draw.ellipse(surf, (0, 0, 0, 48), (big * 0.17, big * 0.78, big * 0.66, big * 0.13))
 
         def poly(pts):
             pygame.draw.polygon(surf, fill, pts)
             pygame.draw.polygon(surf, outline, pts, lw)
 
-        def band(y_off, w_mult, h_mult=0.10):
+        def oval(y_off, w_mult, h_mult=0.11):
             r = pygame.Rect(cx - s * w_mult, cy + s * y_off, s * w_mult * 2, int(s * h_mult))
-            pygame.draw.rect(surf, fill, r, border_radius=8)
-            pygame.draw.rect(surf, outline, r, lw, border_radius=8)
+            pygame.draw.ellipse(surf, fill, r)
+            pygame.draw.ellipse(surf, outline, r, lw)
 
-        # Постамент
-        poly([(cx - s*0.66, cy + s*0.80), (cx + s*0.66, cy + s*0.80), (cx + s*0.54, cy + s*0.58), (cx - s*0.54, cy + s*0.58)])
-        band(0.51, 0.56, 0.09)
+        # Плавное круглое основание (постамент)
+        oval(0.64, 0.68, 0.20)
+        oval(0.54, 0.58, 0.16)
 
-        if p_type == 'p':
-            poly([(cx - s*0.40, cy + s*0.53), (cx + s*0.40, cy + s*0.53), (cx + s*0.20, cy - s*0.08), (cx - s*0.20, cy - s*0.08)])
-            band(-0.13, 0.32, 0.09)
-            rad = int(s * 0.30)
-            pygame.draw.circle(surf, fill, (cx, int(cy - s*0.35)), rad)
-            pygame.draw.circle(surf, outline, (cx, int(cy - s*0.35)), rad, lw)
+        if p_type == 'p':  # Пешка (плавная юбка + круглая голова)
+            pts = (
+                _curve((cx - s*0.46, cy + s*0.56), (cx - s*0.24, cy + s*0.25), (cx - s*0.18, cy - s*0.08)) +
+                _curve((cx + s*0.18, cy - s*0.08), (cx + s*0.24, cy + s*0.25), (cx + s*0.46, cy + s*0.56))
+            )
+            poly(pts)
+            oval(-0.14, 0.34, 0.12)
+            rad = int(s * 0.31)
+            pygame.draw.circle(surf, fill, (cx, int(cy - s*0.37)), rad)
+            pygame.draw.circle(surf, outline, (cx, int(cy - s*0.37)), rad, lw)
 
-        elif p_type == 'r':
-            poly([(cx - s*0.43, cy + s*0.53), (cx + s*0.43, cy + s*0.53), (cx + s*0.33, cy - s*0.28), (cx - s*0.33, cy - s*0.28)])
-            band(-0.32, 0.43, 0.09)
-            poly([(cx - s*0.48, cy - s*0.32), (cx + s*0.48, cy - s*0.32), (cx + s*0.48, cy - s*0.66), (cx + s*0.26, cy - s*0.66),
-                  (cx + s*0.26, cy - s*0.48), (cx + s*0.10, cy - s*0.48), (cx + s*0.10, cy - s*0.66), (cx - s*0.10, cy - s*0.66),
-                  (cx - s*0.10, cy - s*0.48), (cx - s*0.26, cy - s*0.48), (cx - s*0.26, cy - s*0.66), (cx - s*0.48, cy - s*0.66)])
+        elif p_type == 'r':  # Ладья (вогнутая башня)
+            pts = (
+                _curve((cx - s*0.46, cy + s*0.56), (cx - s*0.36, cy + s*0.15), (cx - s*0.32, cy - s*0.28)) +
+                _curve((cx + s*0.32, cy - s*0.28), (cx + s*0.36, cy + s*0.15), (cx + s*0.46, cy + s*0.56))
+            )
+            poly(pts)
+            oval(-0.34, 0.44, 0.11)
+            poly([
+                (cx - s*0.48, cy - s*0.32), (cx + s*0.48, cy - s*0.32),
+                (cx + s*0.48, cy - s*0.66), (cx + s*0.26, cy - s*0.66),
+                (cx + s*0.26, cy - s*0.48), (cx + s*0.10, cy - s*0.48),
+                (cx + s*0.10, cy - s*0.66), (cx - s*0.10, cy - s*0.66),
+                (cx - s*0.10, cy - s*0.48), (cx - s*0.26, cy - s*0.48),
+                (cx - s*0.26, cy - s*0.66), (cx - s*0.48, cy - s*0.66)
+            ])
 
-        elif p_type == 'n':
-            poly([(cx - s*0.44, cy + s*0.53), (cx + s*0.44, cy + s*0.53), (cx + s*0.40, cy + s*0.02),
-                  (cx + s*0.48, cy - s*0.36), (cx + s*0.24, cy - s*0.70), (cx + s*0.08, cy - s*0.84),
-                  (cx + s*0.02, cy - s*0.66), (cx - s*0.18, cy - s*0.66), (cx - s*0.56, cy - s*0.32),
-                  (cx - s*0.46, cy - s*0.12), (cx - s*0.14, cy - s*0.22), (cx - s*0.26, cy + s*0.18)])
-            pygame.draw.line(surf, detail, (cx + s*0.22, cy - s*0.50), (cx + s*0.30, cy + s*0.20), 4)
-            pygame.draw.circle(surf, detail, (int(cx - s*0.24), int(cy - s*0.42)), 5)
+        elif p_type == 'n':  # Конь (плавный изгиб шеи и морды)
+            pts = (
+                [(cx - s*0.46, cy + s*0.56)] +
+                _curve((cx + s*0.46, cy + s*0.56), (cx + s*0.56, cy - s*0.15), (cx + s*0.26, cy - s*0.68)) +
+                [(cx + s*0.10, cy - s*0.86), (cx + s*0.02, cy - s*0.68), (cx - s*0.16, cy - s*0.68)] +
+                _curve((cx - s*0.16, cy - s*0.68), (cx - s*0.62, cy - s*0.44), (cx - s*0.52, cy - s*0.16)) +
+                _curve((cx - s*0.52, cy - s*0.16), (cx - s*0.24, cy - s*0.24), (cx - s*0.12, cy - s*0.20)) +
+                _curve((cx - s*0.12, cy - s*0.20), (cx - s*0.34, cy + s*0.15), (cx - s*0.46, cy + s*0.56))
+            )
+            poly(pts)
+            if not is_mini:
+                pygame.draw.lines(surf, detail, False, _curve((cx + s*0.24, cy - s*0.50), (cx + s*0.38, cy - s*0.10), (cx + s*0.30, cy + s*0.32)), 4)
+                pygame.draw.circle(surf, detail, (int(cx - s*0.25), int(cy - s*0.44)), 5)
 
-        elif p_type == 'b':
-            poly([(cx - s*0.42, cy + s*0.53), (cx + s*0.42, cy + s*0.53), (cx + s*0.23, cy - s*0.06), (cx - s*0.23, cy - s*0.06)])
-            band(-0.12, 0.35, 0.09)
-            poly([(cx, cy - s*0.74), (cx + s*0.33, cy - s*0.32), (cx + s*0.21, cy - s*0.06), (cx - s*0.21, cy - s*0.06), (cx - s*0.33, cy - s*0.32)])
-            pygame.draw.line(surf, detail, (cx - s*0.08, cy - s*0.46), (cx + s*0.12, cy - s*0.26), 4)
-            pygame.draw.circle(surf, fill, (cx, int(cy - s*0.82)), int(s*0.10))
-            pygame.draw.circle(surf, outline, (cx, int(cy - s*0.82)), int(s*0.10), lw)
+        elif p_type == 'b':  # Слон (каплевидная митра + плавная талия)
+            pts = (
+                _curve((cx - s*0.46, cy + s*0.56), (cx - s*0.26, cy + s*0.22), (cx - s*0.22, cy - s*0.06)) +
+                _curve((cx + s*0.22, cy - s*0.06), (cx + s*0.26, cy + s*0.22), (cx + s*0.46, cy + s*0.56))
+            )
+            poly(pts)
+            oval(-0.12, 0.36, 0.11)
+            head = (
+                _curve((cx - s*0.22, cy - s*0.08), (cx - s*0.42, cy - s*0.42), (cx, cy - s*0.76)) +
+                _curve((cx, cy - s*0.76), (cx + s*0.42, cy - s*0.42), (cx + s*0.22, cy - s*0.08))
+            )
+            poly(head)
+            if not is_mini:
+                pygame.draw.line(surf, detail, (cx - s*0.08, cy - s*0.46), (cx + s*0.12, cy - s*0.26), 4)
+            pygame.draw.circle(surf, fill, (cx, int(cy - s*0.83)), int(s*0.10))
+            pygame.draw.circle(surf, outline, (cx, int(cy - s*0.83)), int(s*0.10), lw)
 
-        elif p_type == 'q':
-            poly([(cx - s*0.44, cy + s*0.53), (cx + s*0.44, cy + s*0.53), (cx + s*0.31, cy - s*0.04), (cx - s*0.31, cy - s*0.04)])
-            band(-0.08, 0.37, 0.09)
-            poly([(cx - s*0.31, cy - s*0.08), (cx + s*0.31, cy - s*0.08), (cx + s*0.56, cy - s*0.54),
-                  (cx + s*0.26, cy - s*0.26), (cx + s*0.15, cy - s*0.66), (cx, cy - s*0.28),
-                  (cx - s*0.15, cy - s*0.66), (cx - s*0.26, cy - s*0.26), (cx - s*0.56, cy - s*0.54)])
-            for px, py in [(cx - s*0.56, cy - s*0.58), (cx - s*0.15, cy - s*0.70), (cx + s*0.15, cy - s*0.70), (cx + s*0.56, cy - s*0.58)]:
+        elif p_type == 'q':  # Ферзь (грациозный силуэт + корона)
+            pts = (
+                _curve((cx - s*0.48, cy + s*0.56), (cx - s*0.28, cy + s*0.20), (cx - s*0.28, cy - s*0.06)) +
+                _curve((cx + s*0.28, cy - s*0.06), (cx + s*0.28, cy + s*0.20), (cx + s*0.48, cy + s*0.56))
+            )
+            poly(pts)
+            oval(-0.10, 0.38, 0.11)
+            poly([
+                (cx - s*0.30, cy - s*0.08), (cx + s*0.30, cy - s*0.08),
+                (cx + s*0.56, cy - s*0.56), (cx + s*0.26, cy - s*0.28),
+                (cx + s*0.15, cy - s*0.68), (cx, cy - s*0.30),
+                (cx - s*0.15, cy - s*0.68), (cx - s*0.26, cy - s*0.28),
+                (cx - s*0.56, cy - s*0.56)
+            ])
+            for px, py in [(cx - s*0.56, cy - s*0.60), (cx - s*0.15, cy - s*0.72), (cx + s*0.15, cy - s*0.72), (cx + s*0.56, cy - s*0.60)]:
                 pygame.draw.circle(surf, fill, (int(px), int(py)), int(s*0.08))
                 pygame.draw.circle(surf, outline, (int(px), int(py)), int(s*0.08), lw)
 
-        elif p_type == 'k':
-            poly([(cx - s*0.46, cy + s*0.53), (cx + s*0.46, cy + s*0.53), (cx + s*0.33, cy - s*0.06), (cx - s*0.33, cy - s*0.06)])
-            band(-0.10, 0.39, 0.09)
-            poly([(cx - s*0.33, cy - s*0.10), (cx + s*0.33, cy - s*0.10), (cx + s*0.43, cy - s*0.46), (cx, cy - s*0.58), (cx - s*0.43, cy - s*0.46)])
-            pygame.draw.line(surf, detail, (cx, cy - s*0.58), (cx, cy - s*0.90), 6)
-            pygame.draw.line(surf, detail, (cx - s*0.18, cy - s*0.76), (cx + s*0.18, cy - s*0.76), 6)
+        elif p_type == 'k':  # Король (округлый кубок + крест)
+            pts = (
+                _curve((cx - s*0.50, cy + s*0.56), (cx - s*0.30, cy + s*0.20), (cx - s*0.30, cy - s*0.06)) +
+                _curve((cx + s*0.30, cy - s*0.06), (cx + s*0.30, cy + s*0.20), (cx + s*0.50, cy + s*0.56))
+            )
+            poly(pts)
+            oval(-0.10, 0.40, 0.11)
+            crown = (
+                _curve((cx - s*0.32, cy - s*0.08), (cx - s*0.52, cy - s*0.46), (cx, cy - s*0.58)) +
+                _curve((cx, cy - s*0.58), (cx + s*0.52, cy - s*0.46), (cx + s*0.32, cy - s*0.08))
+            )
+            poly(crown)
+            pygame.draw.line(surf, detail, (cx, cy - s*0.58), (cx, cy - s*0.90), lw + 1)
+            pygame.draw.line(surf, detail, (cx - s*0.18, cy - s*0.76), (cx + s*0.18, cy - s*0.76), lw + 1)
 
         _PIECE_CACHE[key] = pygame.transform.smoothscale(surf, (size, size))
 
