@@ -3,15 +3,17 @@ import chess
 import threading
 import sys
 import uuid
+import os
 import paho.mqtt.client as mqtt
 from graphics import THEMES, Button, draw_piece_graphic
 from bot import get_best_bot_move
 from lobby import LobbyMenu, TIME_OPTIONS
 from sounds import SND_MOVE, SND_CAPTURE, SND_CHECK
 
-WIDTH, HEIGHT = 640, 760
+WIDTH, HEIGHT = 700, 810
 BOARD_SIZE = 640
-TOP_BAR = 60
+BOARD_X = (WIDTH - BOARD_SIZE) // 2
+BOARD_Y = 95
 SQ_SIZE = BOARD_SIZE // 8
 FPS = 60
 BROKER = "broker.emqx.io"
@@ -19,11 +21,12 @@ VALS = {chess.PAWN: 1, chess.KNIGHT: 3, chess.BISHOP: 3, chess.ROOK: 5, chess.QU
 
 pygame.init()
 screen = pygame.display.set_mode((WIDTH, HEIGHT))
-pygame.display.set_caption("Chess.com Pygame")
+pygame.display.set_caption("Chess Pro")
 clock = pygame.time.Clock()
-font_sm = pygame.font.SysFont("segoeui", 17, bold=True)
-font_md = pygame.font.SysFont("segoeui", 21, bold=True)
-font_lg = pygame.font.SysFont("segoeui", 34, bold=True)
+font_xs = pygame.font.SysFont("segoeui", 14, bold=True)
+font_sm = pygame.font.SysFont("segoeui", 16, bold=True)
+font_md = pygame.font.SysFont("segoeui", 22, bold=True)
+font_lg = pygame.font.SysFont("segoeui", 32, bold=True)
 
 class ChessApp:
     def __init__(self):
@@ -32,9 +35,19 @@ class ChessApp:
         self.error_msg = ""
         self.my_id = str(uuid.uuid4())[:8]
 
-        self.btn_top_theme = Button(360, 12, 95, 36, "Доска", font_sm)
-        self.btn_top_restart = Button(462, 12, 82, 36, "Заново", font_sm)
-        self.btn_top_menu = Button(550, 12, 78, 36, "Лобби", font_sm, color=(155, 55, 55))
+        self.update_toast_until = 0
+        flag_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "updated.flag")
+        if os.path.exists(flag_path):
+            try:
+                os.remove(flag_path)
+            except Exception:
+                pass
+            self.update_toast_until = pygame.time.get_ticks() + 5000
+
+        self.btn_top_theme = Button(30, 8, 110, 30, "🎨 Доска", font_xs)
+        self.btn_top_restart = Button(148, 8, 100, 30, "↻ Заново", font_xs)
+        self.btn_top_menu = Button(WIDTH - 115, 8, 85, 30, "В меню", font_xs, color=(145, 55, 55))
+        self.btn_rematch = Button(WIDTH // 2 - 110, BOARD_Y + 345, 220, 46, "Сыграть ещё раз", font_sm)
         self.reset_game_vars()
 
     def reset_game_vars(self):
@@ -116,7 +129,7 @@ class ChessApp:
                 self.state = "PLAYING"
                 self.last_tick = pygame.time.get_ticks()
             elif cnt == "LEAVE" and self.state == "PLAYING":
-                self.error_msg = "Соперник вышел!"
+                self.error_msg = "Соперник вышел из комнаты!"
                 self.close_cloud()
                 self.state = "LOBBY"
             elif self.state == "PLAYING":
@@ -133,7 +146,7 @@ class ChessApp:
             self.mqtt_client = client
             client.loop_forever()
         except Exception:
-            self.error_msg = "Нет сети!"
+            self.error_msg = "Нет подключения к интернету!"
             self.state = "LOBBY"
 
     def close_cloud(self):
@@ -149,12 +162,12 @@ class ChessApp:
         c, r = chess.square_file(sq), 7 - chess.square_rank(sq)
         if self.player_color == chess.BLACK:
             c, r = 7 - c, 7 - r
-        return c * SQ_SIZE, TOP_BAR + r * SQ_SIZE
+        return BOARD_X + c * SQ_SIZE, BOARD_Y + r * SQ_SIZE
 
     def coords_to_sq(self, x, y):
-        if y < TOP_BAR or y >= TOP_BAR + BOARD_SIZE:
+        if x < BOARD_X or x >= BOARD_X + BOARD_SIZE or y < BOARD_Y or y >= BOARD_Y + BOARD_SIZE:
             return None
-        c, r = x // SQ_SIZE, (y - TOP_BAR) // SQ_SIZE
+        c, r = (x - BOARD_X) // SQ_SIZE, (y - BOARD_Y) // SQ_SIZE
         if self.player_color == chess.BLACK:
             c, r = 7 - c, 7 - r
         return chess.square(c, 7 - r)
@@ -202,7 +215,7 @@ class ChessApp:
         dt, self.last_tick = (now - self.last_tick) / 1000.0, now
 
         if self.animating:
-            speed = 0.27 if "FLASH" in self.lobby.active_cheats else 0.10
+            speed = 0.27 if "FLASH" in self.lobby.active_cheats else 0.11
             self.anim_progress = min(1.0, self.anim_progress + speed)
             if self.anim_progress == 1.0:
                 self.animating = False
@@ -212,11 +225,11 @@ class ChessApp:
                 if self.board.turn == chess.WHITE:
                     self.w_time = max(0.0, self.w_time - dt)
                     if self.w_time == 0:
-                        self.timeout_winner = "Черные победили по времени!"
+                        self.timeout_winner = "Чёрные победили по времени"
                 else:
                     self.b_time = max(0.0, self.b_time - dt)
                     if self.b_time == 0:
-                        self.timeout_winner = "Белые победили по времени!"
+                        self.timeout_winner = "Белые победили по времени"
 
             if self.lobby.mode == "BOT" and self.board.turn == chess.BLACK and not self.animating and not self.bot_thinking:
                 self.bot_thinking = True
@@ -227,55 +240,77 @@ class ChessApp:
                         self.execute_move(m, send_net=False)
                     self.bot_thinking = False
                 threading.Thread(target=worker, daemon=True).start()
+    def draw_player_bar(self, y, name, is_white_side, time_sec, is_active, captured, adv):
+        av_rect = pygame.Rect(BOARD_X, y, 38, 38)
+        pygame.draw.rect(screen, (52, 50, 46), av_rect, border_radius=8)
+        draw_piece_graphic(screen, "K" if is_white_side else "k", BOARD_X + 3, y + 3, 32)
+
+        screen.blit(font_sm.render(name, True, (240, 240, 240)), (BOARD_X + 48, y + 1))
+
+        for i, sym in enumerate(captured[:15]):
+            draw_piece_graphic(screen, sym, BOARD_X + 46 + i * 16, y + 19, 20)
+        if adv > 0:
+            adv_x = BOARD_X + 48 + len(captured[:15]) * 16 + 4
+            screen.blit(font_xs.render(f"+{adv}", True, (170, 168, 162)), (adv_x, y + 20))
+
+        fmt = "∞" if not self.use_timer else f"{int(time_sec)//60:02d}:{int(time_sec)%60:02d}"
+        clk_rect = pygame.Rect(BOARD_X + BOARD_SIZE - 115, y, 115, 38)
+        bg_col = (129, 182, 76) if is_active else (44, 42, 39)
+        txt_col = (255, 255, 255) if is_active else (165, 162, 156)
+        pygame.draw.rect(screen, bg_col, clk_rect, border_radius=8)
+        t_surf = font_md.render(fmt, True, txt_col)
+        screen.blit(t_surf, (clk_rect.centerx - t_surf.get_width() // 2, clk_rect.centery - t_surf.get_height() // 2))
+
     def draw_game(self):
-        screen.fill((38, 36, 33))
+        screen.fill((34, 32, 30))
         if self.state == "WAITING":
-            txt = font_md.render(f"Комната {self.lobby.room_code}: ожидание соперника...", True, (240, 240, 240))
-            screen.blit(txt, (WIDTH // 2 - txt.get_width() // 2, HEIGHT // 2 - 20))
+            card = pygame.Rect(WIDTH // 2 - 220, HEIGHT // 2 - 80, 440, 150)
+            pygame.draw.rect(screen, (44, 42, 39), card, border_radius=14)
+            pygame.draw.rect(screen, (129, 182, 76), card, 2, border_radius=14)
+            t1 = font_md.render(f"Комната {self.lobby.room_code}", True, (255, 255, 255))
+            t2 = font_sm.render("Ожидание подключения соперника...", True, (180, 178, 172))
+            screen.blit(t1, (WIDTH // 2 - t1.get_width() // 2, card.y + 32))
+            screen.blit(t2, (WIDTH // 2 - t2.get_width() // 2, card.y + 78))
             self.btn_top_menu.draw(screen)
             return
 
-        themes = self.lobby.get_available_themes()
-        light_col, dark_col, high_col = THEMES[themes[self.lobby.theme_idx % len(themes)]]
-        fmt = lambda s: "∞" if not self.use_timer else f"{int(s)//60:02d}:{int(s)%60:02d}"
-        top_t = self.b_time if self.player_color == chess.WHITE else self.w_time
-        bot_t = self.w_time if self.player_color == chess.WHITE else self.b_time
-        is_my_turn = (self.board.turn == self.player_color) if self.lobby.mode != "LOCAL" else (self.board.turn == chess.WHITE)
-
-        pygame.draw.rect(screen, (129, 182, 76) if not is_my_turn else (48, 46, 42), (12, 10, 145, 38), border_radius=6)
-        screen.blit(font_md.render(fmt(top_t), True, (255, 255, 255)), (24, 15))
-        pygame.draw.rect(screen, (129, 182, 76) if is_my_turn else (48, 46, 42), (12, TOP_BAR + BOARD_SIZE + 10, 145, 38), border_radius=6)
-        screen.blit(font_md.render(fmt(bot_t), True, (255, 255, 255)), (24, TOP_BAR + BOARD_SIZE + 15))
-
-        w_lost, b_lost, diff = self.get_captured()
-        top_cap = w_lost if self.player_color == chess.WHITE else b_lost
-        bot_cap = b_lost if self.player_color == chess.WHITE else w_lost
-        for i, sym in enumerate(top_cap[:12]):
-            draw_piece_graphic(screen, sym, 165 + i * 14, 14, 26)
-        for i, sym in enumerate(bot_cap[:12]):
-            draw_piece_graphic(screen, sym, 165 + i * 14, TOP_BAR + BOARD_SIZE + 14, 26)
-
+        pygame.draw.rect(screen, (26, 25, 23), (0, 0, WIDTH, 44))
         self.btn_top_theme.draw(screen)
         if self.lobby.mode != "ONLINE":
             self.btn_top_restart.draw(screen)
         self.btn_top_menu.draw(screen)
 
-        files = "abcdefgh" if self.player_color == chess.WHITE else "hgfedcba"
-        ranks = "87654321" if self.player_color == chess.WHITE else "12345678"
-        cf = pygame.font.SysFont("segoeui", 13, bold=True)
+        themes = self.lobby.get_available_themes()
+        light_col, dark_col, high_col = THEMES[themes[self.lobby.theme_idx % len(themes)]]
+
+        w_lost, b_lost, diff = self.get_captured()
+        is_w_bottom = (self.player_color == chess.WHITE)
+        top_name = ("Бот (" + ["Новичок", "Любитель", "Мастер"][self.lobby.bot_level] + ")") if self.lobby.mode == "BOT" else ("Соперник" if self.lobby.mode == "ONLINE" else "Чёрные")
+        bot_name = "Вы (Белые)" if is_w_bottom else ("Вы (Чёрные)" if self.lobby.mode == "ONLINE" else "Белые")
+
+        self.draw_player_bar(50, top_name, not is_w_bottom, self.b_time if is_w_bottom else self.w_time,
+                             self.board.turn != self.player_color, w_lost if is_w_bottom else b_lost, -diff if is_w_bottom else diff)
+        self.draw_player_bar(BOARD_Y + BOARD_SIZE + 10, bot_name, is_w_bottom, self.w_time if is_w_bottom else self.b_time,
+                             self.board.turn == self.player_color, b_lost if is_w_bottom else w_lost, diff if is_w_bottom else -diff)
+
+        pygame.draw.rect(screen, (22, 21, 19), (BOARD_X - 4, BOARD_Y - 4, BOARD_SIZE + 8, BOARD_SIZE + 8), border_radius=6)
+
+        files = "abcdefgh" if is_w_bottom else "hgfedcba"
+        ranks = "87654321" if is_w_bottom else "12345678"
         for r in range(8):
             for c in range(8):
                 il = (r + c) % 2 == 0
                 col, tc = (light_col, dark_col) if il else (dark_col, light_col)
-                pygame.draw.rect(screen, col, (c * SQ_SIZE, TOP_BAR + r * SQ_SIZE, SQ_SIZE, SQ_SIZE))
+                x, y = BOARD_X + c * SQ_SIZE, BOARD_Y + r * SQ_SIZE
+                pygame.draw.rect(screen, col, (x, y, SQ_SIZE, SQ_SIZE))
                 if c == 0:
-                    screen.blit(cf.render(ranks[r], True, tc), (4, TOP_BAR + r * SQ_SIZE + 3))
+                    screen.blit(font_xs.render(ranks[r], True, tc), (x + 4, y + 3))
                 if r == 7:
-                    screen.blit(cf.render(files[c], True, tc), (c * SQ_SIZE + SQ_SIZE - 12, TOP_BAR + BOARD_SIZE - 18))
+                    screen.blit(font_xs.render(files[c], True, tc), (x + SQ_SIZE - 13, y + SQ_SIZE - 19))
 
         for sq in ([self.last_move.from_square, self.last_move.to_square] if self.last_move else []):
             s = pygame.Surface((SQ_SIZE, SQ_SIZE), pygame.SRCALPHA)
-            s.fill((*high_col, 140))
+            s.fill((*high_col, 145))
             screen.blit(s, self.sq_to_coords(sq))
 
         if self.selected_sq is not None:
@@ -286,10 +321,10 @@ class ChessApp:
         for m in self.valid_moves:
             x, y = self.sq_to_coords(m.to_square)
             if self.board.piece_at(m.to_square):
-                pygame.draw.circle(screen, (210, 55, 55), (x + SQ_SIZE // 2, y + SQ_SIZE // 2), SQ_SIZE // 2 - 4, 4)
+                pygame.draw.circle(screen, (205, 55, 55), (x + SQ_SIZE // 2, y + SQ_SIZE // 2), SQ_SIZE // 2 - 4, 4)
             else:
                 dot = pygame.Surface((SQ_SIZE, SQ_SIZE), pygame.SRCALPHA)
-                pygame.draw.circle(dot, (20, 20, 20, 75), (SQ_SIZE // 2, SQ_SIZE // 2), 11)
+                pygame.draw.circle(dot, (0, 0, 0, 65), (SQ_SIZE // 2, SQ_SIZE // 2), 11)
                 screen.blit(dot, (x, y))
 
         for sq in chess.SQUARES:
@@ -306,16 +341,32 @@ class ChessApp:
             draw_piece_graphic(screen, self.anim_piece, cx, cy, SQ_SIZE)
 
         if self.promo_move:
-            pygame.draw.rect(screen, (30, 28, 26), (140, 310, 360, 110), border_radius=12)
-            pygame.draw.rect(screen, (129, 182, 76), (140, 310, 360, 110), 2, border_radius=12)
+            box = pygame.Rect(WIDTH // 2 - 180, BOARD_Y + 260, 360, 110)
+            pygame.draw.rect(screen, (32, 30, 28), box, border_radius=12)
+            pygame.draw.rect(screen, (129, 182, 76), box, 2, border_radius=12)
             for idx, sym in enumerate(['Q', 'R', 'B', 'N']):
                 s_draw = sym if self.board.turn == chess.WHITE else sym.lower()
-                draw_piece_graphic(screen, s_draw, 160 + idx * 82, 325, 76)
+                draw_piece_graphic(screen, s_draw, box.x + 18 + idx * 82, box.y + 15, 76)
 
-        st = self.timeout_winner or ("МАТ!" if self.board.is_checkmate() else ("ПАТ!" if self.board.is_stalemate() else ("ШАХ!" if self.board.is_check() else "")))
-        if st:
-            st_s = font_md.render(st, True, (255, 210, 80))
-            screen.blit(st_s, (WIDTH - st_s.get_width() - 15, TOP_BAR + BOARD_SIZE + 15))
+        game_over_msg = self.timeout_winner
+        if not game_over_msg:
+            if self.board.is_checkmate():
+                winner = "Чёрные победили!" if self.board.turn == chess.WHITE else "Белые победили!"
+                game_over_msg = f"Мат • {winner}"
+            elif self.board.is_stalemate():
+                game_over_msg = "Ничья • Пат"
+
+        if game_over_msg:
+            overlay = pygame.Surface((BOARD_SIZE, BOARD_SIZE), pygame.SRCALPHA)
+            overlay.fill((0, 0, 0, 110))
+            screen.blit(overlay, (BOARD_X, BOARD_Y))
+            card = pygame.Rect(WIDTH // 2 - 190, BOARD_Y + 230, 380, 180)
+            pygame.draw.rect(screen, (36, 34, 31), card, border_radius=14)
+            pygame.draw.rect(screen, (129, 182, 76), card, 2, border_radius=14)
+            res_s = font_md.render(game_over_msg, True, (255, 255, 255))
+            screen.blit(res_s, (WIDTH // 2 - res_s.get_width() // 2, card.y + 38))
+            if self.lobby.mode != "ONLINE":
+                self.btn_rematch.draw(screen, True)
 
     def handle_event(self, event):
         if self.state == "LOBBY":
@@ -329,8 +380,9 @@ class ChessApp:
         if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
             pos = event.pos
             if self.promo_move:
-                if 325 <= pos[1] <= 405 and 160 <= pos[0] <= 488:
-                    idx = (pos[0] - 160) // 82
+                bx = WIDTH // 2 - 180
+                if BOARD_Y + 275 <= pos[1] <= BOARD_Y + 355 and bx + 18 <= pos[0] <= bx + 346:
+                    idx = (pos[0] - (bx + 18)) // 82
                     pt = [chess.QUEEN, chess.ROOK, chess.BISHOP, chess.KNIGHT][min(3, max(0, idx))]
                     m = chess.Move(self.promo_move.from_square, self.promo_move.to_square, promotion=pt)
                     self.promo_move = None
@@ -346,7 +398,7 @@ class ChessApp:
                 if self.btn_top_theme.clicked(pos):
                     self.lobby.theme_idx = (self.lobby.theme_idx + 1) % len(self.lobby.get_available_themes())
                     return
-                if self.lobby.mode != "ONLINE" and self.btn_top_restart.clicked(pos):
+                if self.lobby.mode != "ONLINE" and (self.btn_top_restart.clicked(pos) or ((self.board.is_game_over() or self.timeout_winner) and self.btn_rematch.clicked(pos))):
                     self.start_game()
                     return
                 if self.animating or self.board.is_game_over() or self.timeout_winner:
@@ -377,6 +429,12 @@ def main():
         clock.tick(FPS)
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
+def main():
+    app = ChessApp()
+    while True:
+        clock.tick(FPS)
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
                 app.close_cloud()
                 pygame.quit()
                 sys.exit()
@@ -386,6 +444,14 @@ def main():
             app.lobby.draw(screen, app.error_msg)
         else:
             app.draw_game()
+
+        if pygame.time.get_ticks() < app.update_toast_until:
+            toast = pygame.Rect(WIDTH - 335, HEIGHT - 58, 315, 42)
+            pygame.draw.rect(screen, (38, 115, 62), toast, border_radius=10)
+            pygame.draw.rect(screen, (145, 225, 115), toast, 2, border_radius=10)
+            t_msg = font_sm.render("✨ Установлена новая версия игры!", True, (255, 255, 255))
+            screen.blit(t_msg, (toast.centerx - t_msg.get_width() // 2, toast.centery - t_msg.get_height() // 2))
+
         pygame.display.flip()
 
 if __name__ == "__main__":
