@@ -624,7 +624,6 @@ class ChessApp:
                         self.review_step += 1
                     return
                 if (self.board.is_game_over() or self.timeout_winner) and self.move_reviews and self.btn_review.clicked(pos):
-                if (self.board.is_game_over() or self.timeout_winner) and self.move_reviews and self.btn_review.clicked(pos):
                     self.review_mode = True
                     self.review_step = 0
                     return
