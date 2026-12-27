@@ -508,12 +508,12 @@ class ChessApp:
             screen.blit(chk_txt, (chk_box.centerx - chk_txt.get_width() // 2, chk_box.centery - chk_txt.get_height() // 2))
 
             if self.promo_move:
-            box = pygame.Rect(WIDTH // 2 - 180, BOARD_Y + 260, 360, 110)
-            pygame.draw.rect(screen, (32, 30, 28), box, border_radius=12)
-            pygame.draw.rect(screen, (129, 182, 76), box, 2, border_radius=12)
-            for idx, sym in enumerate(['Q', 'R', 'B', 'N']):
-                s_draw = sym if self.board.turn == chess.WHITE else sym.lower()
-                draw_piece_graphic(screen, s_draw, box.x + 18 + idx * 82, box.y + 15, 76)
+                box = pygame.Rect(WIDTH // 2 - 180, BOARD_Y + 260, 360, 110)
+                pygame.draw.rect(screen, (32, 30, 28), box, border_radius=12)
+                pygame.draw.rect(screen, (129, 182, 76), box, 2, border_radius=12)
+                for idx, sym in enumerate(['Q', 'R', 'B', 'N']):
+                    s_draw = sym if self.board.turn == chess.WHITE else sym.lower()
+                    draw_piece_graphic(screen, s_draw, box.x + 18 + idx * 82, box.y + 15, 76)
 
         big_title = None
         sub_title = self.timeout_winner
