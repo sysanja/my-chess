@@ -423,12 +423,7 @@ class ChessApp:
                     self.selected_sq = None
                     self.valid_moves = []
 
-def main():
-    app = ChessApp()
-    while True:
-        clock.tick(FPS)
-        for event in pygame.event.get():
-            if event.type == pygame.QUIT:
+
 def main():
     app = ChessApp()
     while True:
