@@ -507,11 +507,117 @@ class ChessApp:
             chk_txt = font_lg.render("ШАХ!", True, (255, 220, 40))
             screen.blit(chk_txt, (chk_box.centerx - chk_txt.get_width() // 2, chk_box.centery - chk_txt.get_height() // 2))
 
-        if self.promo_move:
+            if self.promo_move:
             box = pygame.Rect(WIDTH // 2 - 180, BOARD_Y + 260, 360, 110)
             pygame.draw.rect(screen, (32, 30, 28), box, border_radius=12)
             pygame.draw.rect(screen, (129, 182, 76), box, 2, border_radius=12)
             for idx, sym in enumerate(['Q', 'R', 'B', 'N']):
+                s_draw = sym if self.board.turn == chess.WHITE else sym.lower()
+                draw_piece_graphic(screen, s_draw, box.x + 18 + idx * 82, box.y + 15, 76)
+
+        big_title = None
+        sub_title = self.timeout_winner
+        if is_mate:
+            big_title = "МАТ!"
+            sub_title = "Чёрные победили!" if self.board.turn == chess.WHITE else "Белые победили!"
+        elif self.board.is_stalemate():
+            big_title = "ПАТ!"
+            sub_title = "Ничья"
+        elif self.timeout_winner:
+            big_title = "ВРЕМЯ ВЫШЛО"
+
+        if big_title and not self.review_mode:
+            overlay = pygame.Surface((BOARD_SIZE, BOARD_SIZE), pygame.SRCALPHA)
+            overlay.fill((0, 0, 0, 130))
+            screen.blit(overlay, (BOARD_X, BOARD_Y))
+            card = pygame.Rect(WIDTH // 2 - 230, BOARD_Y + 135, 460, 340)
+            pygame.draw.rect(screen, (36, 34, 31), card, border_radius=16)
+            pygame.draw.rect(screen, (235, 65, 65) if is_mate else (129, 182, 76), card, 3, border_radius=16)
+
+            t_big = font_xl.render(big_title, True, (255, 85, 85) if is_mate else (255, 220, 80))
+            t_sub = font_md.render(sub_title, True, (245, 245, 245))
+            screen.blit(t_big, (WIDTH // 2 - t_big.get_width() // 2, card.y + 16))
+            screen.blit(t_sub, (WIDTH // 2 - t_sub.get_width() // 2, card.y + 68))
+
+            w_acc = self.calc_accuracy(chess.WHITE)
+            b_acc = self.calc_accuracy(chess.BLACK)
+            acc_s = font_sm.render(f"Точность:   Белые {w_acc}%   |   Чёрные {b_acc}%", True, (180, 225, 130))
+            screen.blit(acc_s, (WIDTH // 2 - acc_s.get_width() // 2, card.y + 106))
+
+            tags_info = [("!!", "Изумруд"), ("★", "Идеал"), ("✓", "Хорошо"), ("?!", "Неточн."), ("?", "Ошибка"), ("??", "Зевок")]
+            for idx, (tg, lbl) in enumerate(tags_info):
+                cnt = sum(1 for r in self.move_reviews if r["tag"] == tg)
+                row_y = card.y + 140 + (idx % 3) * 36
+                col_x = card.x + 35 + (idx // 3) * 215
+                line_s = font_sm.render(f"{tg}  {lbl}:  {cnt}", True, (230, 230, 230))
+                screen.blit(line_s, (col_x, row_y))
+
+            if self.move_reviews:
+                self.btn_review.draw(screen, True)
+            if self.lobby.mode != "ONLINE":
+                self.btn_rematch.draw(screen)
+    def handle_event(self, event):
+        if self.state == "LOBBY":
+            res = self.lobby.handle_event(event)
+            if res == "START":
+                self.start_game()
+            elif res == "ERR_CODE":
+                self.error_msg = "Код должен состоять из 5 цифр!"
+            return
+
+        if event.type == pygame.KEYDOWN and self.review_mode:
+            if event.key == pygame.K_LEFT and self.review_step > 0:
+                self.review_step -= 1
+            elif event.key == pygame.K_RIGHT and self.review_step < len(self.move_reviews) - 1:
+                self.review_step += 1
+
+        if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            pos = event.pos
+            if self.promo_move:
+                bx = WIDTH // 2 - 180
+                if BOARD_Y + 275 <= pos[1] <= BOARD_Y + 355 and bx + 18 <= pos[0] <= bx + 346:
+                    idx = (pos[0] - (bx + 18)) // 82
+                    pt = [chess.QUEEN, chess.ROOK, chess.BISHOP, chess.KNIGHT][min(3, max(0, idx))]
+                    m = chess.Move(self.promo_move.from_square, self.promo_move.to_square, promotion=pt)
+                    self.promo_move = None
+                    self.execute_move(m)
+                return
+
+            if self.btn_top_menu.clicked(pos):
+                self.close_cloud()
+                self.state = "LOBBY"
+                return
+
+            if self.state == "PLAYING":
+                if self.btn_top_theme.clicked(pos):
+                    self.lobby.theme_idx = (self.lobby.theme_idx + 1) % len(self.lobby.get_available_themes())
+                    return
+                if self.btn_top_sound.clicked(pos):
+                    self.sound_on = not self.sound_on
+                    return
+                if self.btn_top_hint.clicked(pos):
+                    self.request_hint()
+                    return
+                if self.review_mode:
+                    if self.btn_rev_prev.clicked(pos) and self.review_step > 0:
+                        self.review_step -= 1
+                    elif self.btn_rev_next.clicked(pos) and self.review_step < len(self.move_reviews) - 1:
+                        self.review_step += 1
+                    return
+                if (self.board.is_game_over() or self.timeout_winner) and self.move_reviews and self.btn_review.clicked(pos):
+                    self.review_mode = True
+                    self.review_step = 0
+                    return
+                if self.lobby.mode != "ONLINE" and (self.btn_top_restart.clicked(pos) or ((self.board.is_game_over() or self.timeout_winner) and self.btn_rematch.clicked(pos))):
+                    self.start_game()
+                    return
+                if self.animating or self.board.is_game_over() or self.timeout_winner:
+                    return
+                if (self.lobby.mode == "ONLINE" and self.board.turn != self.player_color) or (self.lobby.mode == "BOT" and self.board.turn == chess.BLACK):
+                    return
+                sq = self.coords_to_sq(*pos)
+                if sq is None:
+                    return
                 for m in self.valid_moves:
                     if m.to_square == sq:
                         if m.promotion:
