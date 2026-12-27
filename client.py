@@ -1,393 +1,313 @@
 import pygame
-import chess
-import threading
-import sys
-import uuid
-import paho.mqtt.client as mqtt
-from graphics import THEMES, Button, draw_piece_graphic
-from bot import get_best_bot_move
-from lobby import LobbyMenu, TIME_OPTIONS
-from sounds import SND_MOVE, SND_CAPTURE, SND_CHECK
+import random
+from graphics import THEMES, THEME_NAMES, draw_piece_graphic
 
-WIDTH, HEIGHT = 640, 760
-BOARD_SIZE = 640
-TOP_BAR = 60
-SQ_SIZE = BOARD_SIZE // 8
-FPS = 60
-BROKER = "broker.emqx.io"
-VALS = {chess.PAWN: 1, chess.KNIGHT: 3, chess.BISHOP: 3, chess.ROOK: 5, chess.QUEEN: 9}
+TIME_OPTIONS = [0, 1, 3, 5, 10]
+TABS = ["ИГРАТЬ", "ОФОРМЛЕНИЕ", "СЕКРЕТЫ"]
 
-pygame.init()
-screen = pygame.display.set_mode((WIDTH, HEIGHT))
-pygame.display.set_caption("Chess.com Pygame")
-clock = pygame.time.Clock()
-font_sm = pygame.font.SysFont("segoeui", 17, bold=True)
-font_md = pygame.font.SysFont("segoeui", 21, bold=True)
-font_lg = pygame.font.SysFont("segoeui", 34, bold=True)
+class ModernButton:
+    def __init__(self, x, y, w, h, text, font, bg=(46, 44, 41), active_bg=(129, 182, 76), subtext=""):
+        self.rect = pygame.Rect(x, y, w, h)
+        self.text = text
+        self.subtext = subtext
+        self.font = font
+        self.bg = bg
+        self.active_bg = active_bg
 
-class ChessApp:
-    def __init__(self):
-        self.state = "LOBBY"
-        self.lobby = LobbyMenu(WIDTH, font_sm, font_md, font_lg)
-        self.error_msg = ""
-        self.my_id = str(uuid.uuid4())[:8]
+    def draw(self, surf, active=False):
+        hover = self.rect.collidepoint(pygame.mouse.get_pos())
+        col = self.active_bg if active else self.bg
+        if hover and not active:
+            col = (min(col[0] + 14, 255), min(col[1] + 14, 255), min(col[2] + 14, 255))
 
-        self.btn_top_theme = Button(360, 12, 95, 36, "Доска", font_sm)
-        self.btn_top_restart = Button(462, 12, 82, 36, "Заново", font_sm)
-        self.btn_top_menu = Button(550, 12, 78, 36, "Лобби", font_sm, color=(155, 55, 55))
-        self.reset_game_vars()
+        pygame.draw.rect(surf, (20, 19, 18), self.rect.move(0, 4), border_radius=12)
+        pygame.draw.rect(surf, col, self.rect, border_radius=12)
+        border = (180, 230, 120) if active else ((110, 105, 98) if hover else (65, 62, 58))
+        pygame.draw.rect(surf, border, self.rect, 2, border_radius=12)
 
-    def reset_game_vars(self):
-        self.board = chess.Board()
-        self.selected_sq = None
-        self.valid_moves = []
-        self.last_move = None
-        self.player_color = chess.WHITE
-        self.mqtt_client = None
-        self.topic = ""
-        self.promo_move = None
-
-        mins = TIME_OPTIONS[self.lobby.time_idx]
-        self.use_timer = (mins > 0)
-        self.w_time = self.b_time = float(mins * 60)
-        self.last_tick = pygame.time.get_ticks()
-        self.timeout_winner = None
-
-        self.animating = False
-        self.anim_piece = None
-        self.anim_start_pos = self.anim_end_pos = (0, 0)
-        self.anim_target_sq = None
-        self.anim_progress = 0.0
-        self.bot_thinking = False
-
-    def apply_cheats(self):
-        if self.lobby.mode == "ONLINE":
-            return
-        if "QUEEN" in self.lobby.active_cheats:
-            for sq in range(8, 16):
-                self.board.set_piece_at(sq, chess.Piece(chess.QUEEN, chess.WHITE))
-        elif "KNIGHT" in self.lobby.active_cheats:
-            for sq in range(8, 16):
-                self.board.set_piece_at(sq, chess.Piece(chess.KNIGHT, chess.WHITE))
-
-    def send_cloud(self, text):
-        if self.mqtt_client and self.topic:
-            self.mqtt_client.publish(self.topic, f"{self.my_id}:{text}")
-
-    def start_game(self):
-        self.reset_game_vars()
-        self.error_msg = ""
-        if self.lobby.mode == "ONLINE":
-            self.topic = f"pychess_by_room_{self.lobby.room_code}"
-            self.player_color = chess.WHITE if self.lobby.online_role == "HOST" else chess.BLACK
-            self.state = "WAITING"
-            threading.Thread(target=self.connect_cloud, daemon=True).start()
+        txt = self.font.render(self.text, True, (255, 255, 255))
+        if self.subtext:
+            sub_f = pygame.font.SysFont("segoeui", 13)
+            sub = sub_f.render(self.subtext, True, (225, 235, 215) if active else (160, 156, 150))
+            surf.blit(txt, (self.rect.centerx - txt.get_width() // 2, self.rect.y + 10))
+            surf.blit(sub, (self.rect.centerx - sub.get_width() // 2, self.rect.y + 34))
         else:
-            self.apply_cheats()
-            self.state = "PLAYING"
-            self.last_tick = pygame.time.get_ticks()
+            surf.blit(txt, (self.rect.centerx - txt.get_width() // 2, self.rect.centery - txt.get_height() // 2))
 
-    def connect_cloud(self):
-        try:
-            client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
-        except Exception:
-            client = mqtt.Client()
+    def clicked(self, pos):
+        return self.rect.collidepoint(pos)
 
-        def on_connect(c, u, f, rc, *a):
-            c.subscribe(self.topic)
-            if self.lobby.online_role == "JOIN":
-                self.send_cloud("JOIN_REQ")
+class LobbyMenu:
+    def __init__(self, width, font_sm, font_md, font_lg):
+        self.width = width
+        self.font_sm = font_sm
+        self.font_md = font_md
+        self.font_lg = font_lg
 
-        def on_message(c, u, msg):
-            p = msg.payload.decode('utf-8')
-            if ":" not in p:
-                return
-            s, cnt = p.split(":", 1)
-            if s == self.my_id:
-                return
-            if cnt == "JOIN_REQ" and self.lobby.online_role == "HOST" and self.state == "WAITING":
-                self.send_cloud(f"START_SYNC:{TIME_OPTIONS[self.lobby.time_idx]}")
-                self.state = "PLAYING"
-                self.last_tick = pygame.time.get_ticks()
-            elif cnt.startswith("START_SYNC:") and self.lobby.online_role == "JOIN" and self.state == "WAITING":
-                tv = int(cnt.split(":")[1])
-                self.use_timer = (tv > 0)
-                self.w_time = self.b_time = float(tv * 60)
-                self.state = "PLAYING"
-                self.last_tick = pygame.time.get_ticks()
-            elif cnt == "LEAVE" and self.state == "PLAYING":
-                self.error_msg = "Соперник вышел!"
-                self.close_cloud()
-                self.state = "LOBBY"
-            elif self.state == "PLAYING":
-                try:
-                    m = chess.Move.from_uci(cnt)
-                    if m in self.board.legal_moves:
-                        self.execute_move(m, send_net=False)
-                except Exception:
-                    pass
+        self.active_tab = 0
+        self.mode = "BOT"
+        self.bot_level = 1
+        self.time_idx = 3
+        self.theme_idx = 0
 
-        client.on_connect, client.on_message = on_connect, on_message
-        try:
-            client.connect(BROKER, 1883, 60)
-            self.mqtt_client = client
-            client.loop_forever()
-        except Exception:
-            self.error_msg = "Нет сети!"
-            self.state = "LOBBY"
+        self.room_code = str(random.randint(10000, 99999))
+        self.room_active = False
+        self.online_role = "HOST"
 
-    def close_cloud(self):
-        if self.mqtt_client:
-            try:
-                self.send_cloud("LEAVE")
-                self.mqtt_client.disconnect()
-            except Exception:
-                pass
-            self.mqtt_client = None
+        self.code_text = ""
+        self.code_active = False
+        self.code_status = ""
+        self.active_cheats = set()
 
-    def sq_to_coords(self, sq):
-        c, r = chess.square_file(sq), 7 - chess.square_rank(sq)
-        if self.player_color == chess.BLACK:
-            c, r = 7 - c, 7 - r
-        return c * SQ_SIZE, TOP_BAR + r * SQ_SIZE
+        # Верхние вкладки внутри карточки
+        self.tab_btns = [
+            ModernButton(65 + i * 172, 135, 166, 42, name, font_sm, bg=(42, 40, 37), active_bg=(85, 130, 60))
+            for i, name in enumerate(TABS)
+        ]
 
-    def coords_to_sq(self, x, y):
-        if y < TOP_BAR or y >= TOP_BAR + BOARD_SIZE:
-            return None
-        c, r = x // SQ_SIZE, (y - TOP_BAR) // SQ_SIZE
-        if self.player_color == chess.BLACK:
-            c, r = 7 - c, 7 - r
-        return chess.square(c, 7 - r)
+        # Карточки выбора режима
+        self.btn_mode_bot = ModernButton(65, 200, 166, 62, "Против ИИ", font_sm, subtext="3 уровня бота")
+        self.btn_mode_onl = ModernButton(237, 200, 166, 62, "Онлайн", font_sm, subtext="По коду комнаты")
+        self.btn_mode_loc = ModernButton(409, 200, 166, 62, "На двоих", font_sm, subtext="За одним ПК")
 
-    def execute_move(self, move, send_net=True):
-        is_cap = self.board.is_capture(move)
-        self.animating = True
-        self.anim_piece = self.board.piece_at(move.from_square).symbol()
-        self.anim_start_pos = self.sq_to_coords(move.from_square)
-        self.anim_end_pos = self.sq_to_coords(move.to_square)
-        self.anim_target_sq = move.to_square
-        self.anim_progress = 0.0
+        # Сложность бота
+        self.btn_bot_0 = ModernButton(65, 285, 166, 44, "Новичок", font_sm)
+        self.btn_bot_1 = ModernButton(237, 285, 166, 44, "Любитель", font_sm)
+        self.btn_bot_2 = ModernButton(409, 285, 166, 44, "Мастер", font_sm)
 
-        self.board.push(move)
-        self.last_move = move
-        self.selected_sq = None
-        self.valid_moves = []
+        # Онлайн панель
+        self.btn_role_host = ModernButton(65, 285, 185, 46, "Создать (Белые)", font_sm)
+        self.btn_role_join = ModernButton(260, 285, 185, 46, "Войти (Чёрные)", font_sm)
+        self.room_rect = pygame.Rect(455, 285, 120, 46)
 
-        if self.board.is_check():
-            SND_CHECK.play()
-        elif is_cap:
-            SND_CAPTURE.play()
-        else:
-            SND_MOVE.play()
+        # Вкладка ОФОРМЛЕНИЕ и ВРЕМЯ
+        self.time_btns = [
+            ModernButton(65 + i * 103, 215, 96, 44, "∞" if t == 0 else f"{t} мин", font_sm)
+            for i, t in enumerate(TIME_OPTIONS)
+        ]
+        self.btn_theme_prev = ModernButton(65, 315, 55, 55, "<", font_md)
+        self.btn_theme_next = ModernButton(520, 315, 55, 55, ">", font_md)
 
-        if send_net and self.lobby.mode == "ONLINE":
-            self.send_cloud(move.uci())
+        # Вкладка СЕКРЕТЫ
+        self.code_rect = pygame.Rect(140, 235, 360, 50)
+        self.btn_apply_code = ModernButton(210, 305, 220, 44, "Активировать код", font_sm, bg=(70, 115, 165))
 
-    def get_captured(self):
-        start = {chess.PAWN: 8, chess.KNIGHT: 2, chess.BISHOP: 2, chess.ROOK: 2, chess.QUEEN: 1}
-        w_lost, b_lost, w_score, b_score = [], [], 0, 0
-        for pt, cnt in start.items():
-            wc = len(self.board.pieces(pt, chess.WHITE))
-            bc = len(self.board.pieces(pt, chess.BLACK))
-            w_score += wc * VALS[pt]
-            b_score += bc * VALS[pt]
-            w_lost.extend([chess.Piece(pt, chess.WHITE).symbol()] * max(0, cnt - wc))
-            b_lost.extend([chess.Piece(pt, chess.BLACK).symbol()] * max(0, cnt - bc))
-        return w_lost, b_lost, w_score - b_score
+        # Главная кнопка запуска
+        self.btn_start = ModernButton(140, 560, 360, 64, "▶  НАЧАТЬ ПАРТИЮ", font_md, bg=(129, 182, 76), active_bg=(145, 200, 88))
+    def get_available_themes(self):
+        names = list(THEME_NAMES)
+        if "VIP" in self.active_cheats:
+            THEMES["Золото VIP"] = ((250, 235, 175), (185, 140, 45), (255, 215, 0))
+            if "Золото VIP" not in names:
+                names.append("Золото VIP")
+        return names
 
-    def update(self):
-        if self.state != "PLAYING":
-            return
-        now = pygame.time.get_ticks()
-        dt, self.last_tick = (now - self.last_tick) / 1000.0, now
-
-        if self.animating:
-            speed = 0.27 if "FLASH" in self.lobby.active_cheats else 0.10
-            self.anim_progress = min(1.0, self.anim_progress + speed)
-            if self.anim_progress == 1.0:
-                self.animating = False
-
-        if not self.board.is_game_over() and not self.timeout_winner:
-            if self.use_timer:
-                if self.board.turn == chess.WHITE:
-                    self.w_time = max(0.0, self.w_time - dt)
-                    if self.w_time == 0:
-                        self.timeout_winner = "Черные победили по времени!"
-                else:
-                    self.b_time = max(0.0, self.b_time - dt)
-                    if self.b_time == 0:
-                        self.timeout_winner = "Белые победили по времени!"
-
-            if self.lobby.mode == "BOT" and self.board.turn == chess.BLACK and not self.animating and not self.bot_thinking:
-                self.bot_thinking = True
-                def worker():
-                    pygame.time.wait(220)
-                    m = get_best_bot_move(self.board.copy(), self.lobby.bot_level)
-                    if m and self.state == "PLAYING":
-                        self.execute_move(m, send_net=False)
-                    self.bot_thinking = False
-                threading.Thread(target=worker, daemon=True).start()
-    def draw_game(self):
-        screen.fill((38, 36, 33))
-        if self.state == "WAITING":
-            txt = font_md.render(f"Комната {self.lobby.room_code}: ожидание соперника...", True, (240, 240, 240))
-            screen.blit(txt, (WIDTH // 2 - txt.get_width() // 2, HEIGHT // 2 - 20))
-            self.btn_top_menu.draw(screen)
-            return
-
-        themes = self.lobby.get_available_themes()
-        light_col, dark_col, high_col = THEMES[themes[self.lobby.theme_idx % len(themes)]]
-        fmt = lambda s: "∞" if not self.use_timer else f"{int(s)//60:02d}:{int(s)%60:02d}"
-        top_t = self.b_time if self.player_color == chess.WHITE else self.w_time
-        bot_t = self.w_time if self.player_color == chess.WHITE else self.b_time
-        is_my_turn = (self.board.turn == self.player_color) if self.lobby.mode != "LOCAL" else (self.board.turn == chess.WHITE)
-
-        pygame.draw.rect(screen, (129, 182, 76) if not is_my_turn else (48, 46, 42), (12, 10, 145, 38), border_radius=6)
-        screen.blit(font_md.render(fmt(top_t), True, (255, 255, 255)), (24, 15))
-        pygame.draw.rect(screen, (129, 182, 76) if is_my_turn else (48, 46, 42), (12, TOP_BAR + BOARD_SIZE + 10, 145, 38), border_radius=6)
-        screen.blit(font_md.render(fmt(bot_t), True, (255, 255, 255)), (24, TOP_BAR + BOARD_SIZE + 15))
-
-        w_lost, b_lost, diff = self.get_captured()
-        top_cap = w_lost if self.player_color == chess.WHITE else b_lost
-        bot_cap = b_lost if self.player_color == chess.WHITE else w_lost
-        for i, sym in enumerate(top_cap[:12]):
-            draw_piece_graphic(screen, sym, 165 + i * 14, 14, 26)
-        for i, sym in enumerate(bot_cap[:12]):
-            draw_piece_graphic(screen, sym, 165 + i * 14, TOP_BAR + BOARD_SIZE + 14, 26)
-
-        self.btn_top_theme.draw(screen)
-        if self.lobby.mode != "ONLINE":
-            self.btn_top_restart.draw(screen)
-        self.btn_top_menu.draw(screen)
-
-        files = "abcdefgh" if self.player_color == chess.WHITE else "hgfedcba"
-        ranks = "87654321" if self.player_color == chess.WHITE else "12345678"
-        cf = pygame.font.SysFont("segoeui", 13, bold=True)
-        for r in range(8):
-            for c in range(8):
-                il = (r + c) % 2 == 0
-                col, tc = (light_col, dark_col) if il else (dark_col, light_col)
-                pygame.draw.rect(screen, col, (c * SQ_SIZE, TOP_BAR + r * SQ_SIZE, SQ_SIZE, SQ_SIZE))
-                if c == 0:
-                    screen.blit(cf.render(ranks[r], True, tc), (4, TOP_BAR + r * SQ_SIZE + 3))
-                if r == 7:
-                    screen.blit(cf.render(files[c], True, tc), (c * SQ_SIZE + SQ_SIZE - 12, TOP_BAR + BOARD_SIZE - 18))
-
-        for sq in ([self.last_move.from_square, self.last_move.to_square] if self.last_move else []):
-            s = pygame.Surface((SQ_SIZE, SQ_SIZE), pygame.SRCALPHA)
-            s.fill((*high_col, 140))
-            screen.blit(s, self.sq_to_coords(sq))
-
-        if self.selected_sq is not None:
-            s = pygame.Surface((SQ_SIZE, SQ_SIZE), pygame.SRCALPHA)
-            s.fill((*high_col, 190))
-            screen.blit(s, self.sq_to_coords(self.selected_sq))
-
-        for m in self.valid_moves:
-            x, y = self.sq_to_coords(m.to_square)
-            if self.board.piece_at(m.to_square):
-                pygame.draw.circle(screen, (210, 55, 55), (x + SQ_SIZE // 2, y + SQ_SIZE // 2), SQ_SIZE // 2 - 4, 4)
+    def apply_code(self):
+        c = self.code_text.strip().upper()
+        valid = {
+            "QUEEN": "Армия ферзей!",
+            "KNIGHT": "Армия коней!",
+            "FLASH": "Супер-скорость!",
+            "VIP": "Золотая доска VIP!"
+        }
+        if c in valid:
+            if c in self.active_cheats:
+                self.active_cheats.remove(c)
+                self.code_status = f"Код {c} отключён"
             else:
-                dot = pygame.Surface((SQ_SIZE, SQ_SIZE), pygame.SRCALPHA)
-                pygame.draw.circle(dot, (20, 20, 20, 75), (SQ_SIZE // 2, SQ_SIZE // 2), 11)
-                screen.blit(dot, (x, y))
+                self.active_cheats.add(c)
+                self.code_status = f"Активировано: {valid[c]}"
+            self.code_text = ""
+        else:
+            self.code_status = "Доступные коды: QUEEN, KNIGHT, FLASH, VIP"
 
-        for sq in chess.SQUARES:
-            if self.animating and sq == self.anim_target_sq:
-                continue
-            p = self.board.piece_at(sq)
-            if p:
-                draw_piece_graphic(screen, p.symbol(), *self.sq_to_coords(sq), SQ_SIZE)
+    def draw_background(self, screen):
+        # Декоративная шахматная сетка на заднем плане
+        sq = 80
+        for r in range(10):
+            for c in range(8):
+                col = (34, 32, 30) if (r + c) % 2 == 0 else (26, 25, 23)
+                pygame.draw.rect(screen, col, (c * sq, r * sq, sq, sq))
 
-        if self.animating:
-            t = 1 - (1 - self.anim_progress) ** 3
-            cx = self.anim_start_pos[0] + (self.anim_end_pos[0] - self.anim_start_pos[0]) * t
-            cy = self.anim_start_pos[1] + (self.anim_end_pos[1] - self.anim_start_pos[1]) * t
-            draw_piece_graphic(screen, self.anim_piece, cx, cy, SQ_SIZE)
+        # Центральная карточка меню
+        card = pygame.Rect(40, 30, 560, 630)
+        pygame.draw.rect(screen, (18, 17, 16), card.move(0, 6), border_radius=18)
+        pygame.draw.rect(screen, (35, 33, 30), card, border_radius=18)
+        pygame.draw.rect(screen, (62, 59, 55), card, 2, border_radius=18)
 
-        if self.promo_move:
-            pygame.draw.rect(screen, (30, 28, 26), (140, 310, 360, 110), border_radius=12)
-            pygame.draw.rect(screen, (129, 182, 76), (140, 310, 360, 110), 2, border_radius=12)
-            for idx, sym in enumerate(['Q', 'R', 'B', 'N']):
-                s_draw = sym if self.board.turn == chess.WHITE else sym.lower()
-                draw_piece_graphic(screen, s_draw, 160 + idx * 82, 325, 76)
+        # Логотип и заголовок
+        draw_piece_graphic(screen, "N", 165, 42, 56)
+        title = self.font_lg.render("CHESS PRO", True, (250, 250, 250))
+        sub = self.font_sm.render("Онлайн  •  Бот  •  На двоих", True, (155, 152, 146))
+        screen.blit(title, (230, 44))
+        screen.blit(sub, (232, 82))
 
-        st = self.timeout_winner or ("МАТ!" if self.board.is_checkmate() else ("ПАТ!" if self.board.is_stalemate() else ("ШАХ!" if self.board.is_check() else "")))
-        if st:
-            st_s = font_md.render(st, True, (255, 210, 80))
-            screen.blit(st_s, (WIDTH - st_s.get_width() - 15, TOP_BAR + BOARD_SIZE + 15))
+    def draw(self, screen, error_msg):
+        self.draw_background(screen)
+
+        for i, btn in enumerate(self.tab_btns):
+            btn.draw(screen, self.active_tab == i)
+
+        themes = self.get_available_themes()
+        self.theme_idx %= len(themes)
+        cur_theme_name = themes[self.theme_idx]
+
+        if self.active_tab == 0:
+            self.btn_mode_bot.draw(screen, self.mode == "BOT")
+            self.btn_mode_onl.draw(screen, self.mode == "ONLINE")
+            self.btn_mode_loc.draw(screen, self.mode == "LOCAL")
+
+            # Блок настроек выбранного режима
+            panel = pygame.Rect(65, 275, 510, 115)
+            pygame.draw.rect(screen, (28, 27, 24), panel, border_radius=12)
+
+            if self.mode == "BOT":
+                self.btn_bot_0.draw(screen, self.bot_level == 0)
+                self.btn_bot_1.draw(screen, self.bot_level == 1)
+                self.btn_bot_2.draw(screen, self.bot_level == 2)
+                desc = ["Случайные ходы — для тренировки", "Просчёт на 2 хода — сбалансированный соперник", "Глубокий анализ — для опытных игроков"][self.bot_level]
+                ds = self.font_sm.render(desc, True, (170, 168, 162))
+                screen.blit(ds, (self.width // 2 - ds.get_width() // 2, 348))
+
+            elif self.mode == "ONLINE":
+                self.btn_role_host.draw(screen, self.online_role == "HOST")
+                self.btn_role_join.draw(screen, self.online_role == "JOIN")
+
+                pygame.draw.rect(screen, (42, 40, 37), self.room_rect, border_radius=10)
+                b_col = (129, 182, 76) if self.room_active else (95, 92, 86)
+                pygame.draw.rect(screen, b_col, self.room_rect, 2, border_radius=10)
+                cs = self.font_md.render(self.room_code, True, (255, 255, 255))
+                screen.blit(cs, (self.room_rect.centerx - cs.get_width() // 2, self.room_rect.centery - cs.get_height() // 2))
+
+                hint = self.font_sm.render("Кликните по 5-значному коду справа, чтобы ввести свой", True, (165, 162, 156))
+                screen.blit(hint, (self.width // 2 - hint.get_width() // 2, 348))
+
+            else:
+                loc_t = self.font_md.render("Классическая партия на одном экране", True, (220, 218, 212))
+                loc_s = self.font_sm.render("Белые и чёрные ходят по очереди", True, (155, 152, 146))
+                screen.blit(loc_t, (self.width // 2 - loc_t.get_width() // 2, 300))
+                screen.blit(loc_s, (self.width // 2 - loc_s.get_width() // 2, 338))
+
+            # Нижняя сводка настроек + мини-превью доски
+            summary = pygame.Rect(65, 410, 510, 125)
+            pygame.draw.rect(screen, (28, 27, 24), summary, border_radius=12)
+
+            t_str = "Без лимита" if TIME_OPTIONS[self.time_idx] == 0 else f"{TIME_OPTIONS[self.time_idx]} минут на игрока"
+            screen.blit(self.font_sm.render(f"⏱  Время:  {t_str}", True, (225, 222, 216)), (90, 435))
+            screen.blit(self.font_sm.render(f"🎨  Доска:  {cur_theme_name}", True, (225, 222, 216)), (90, 478))
+
+            # Мини-доска 2x2 для превью стиля
+            l_col, d_col, _ = THEMES[cur_theme_name]
+            px, py = 465, 430
+            for r in range(2):
+                for c in range(2):
+                    pygame.draw.rect(screen, l_col if (r + c) % 2 == 0 else d_col, (px + c * 42, py + r * 42, 42, 42))
+            draw_piece_graphic(screen, "Q", px, py, 42)
+            draw_piece_graphic(screen, "n", px + 42, py + 42, 42)
+
+        elif self.active_tab == 1:
+            lbl_t = self.font_md.render("Контроль времени", True, (240, 240, 240))
+            screen.blit(lbl_t, (65, 185))
+            for i, b in enumerate(self.time_btns):
+                b.draw(screen, self.time_idx == i)
+
+            lbl_d = self.font_md.render("Стиль шахматной доски", True, (240, 240, 240))
+            screen.blit(lbl_d, (65, 280))
+            self.btn_theme_prev.draw(screen)
+            self.btn_theme_next.draw(screen)
+
+            # Большое превью выбранной доски в центре
+            l_col, d_col, _ = THEMES[cur_theme_name]
+            prev_box = pygame.Rect(140, 315, 360, 190)
+            pygame.draw.rect(screen, (28, 27, 24), prev_box, border_radius=12)
+            t_title = self.font_md.render(cur_theme_name, True, (255, 255, 255))
+            screen.blit(t_title, (self.width // 2 - t_title.get_width() // 2, 325))
+
+            bx, by = 220, 365
+            for r in range(2):
+                for c in range(4):
+                    pygame.draw.rect(screen, l_col if (r + c) % 2 == 0 else d_col, (bx + c * 50, by + r * 50, 50, 50))
+            draw_piece_graphic(screen, "K", bx + 50, by, 50)
+            draw_piece_graphic(screen, "q", bx + 100, by + 50, 50)
+
+        elif self.active_tab == 2:
+            lbl_c = self.font_md.render("Активация бонусных кодов", True, (240, 240, 240))
+            screen.blit(lbl_c, (self.width // 2 - lbl_c.get_width() // 2, 195))
+
+            pygame.draw.rect(screen, (45, 43, 39), self.code_rect, border_radius=10)
+            b_col = (129, 182, 76) if self.code_active else (95, 92, 86)
+            pygame.draw.rect(screen, b_col, self.code_rect, 2, border_radius=10)
+
+            placeholder = self.code_text if self.code_text else "ВВЕДИТЕ КОД..."
+            col_txt = (255, 255, 255) if self.code_text else (120, 116, 110)
+            cs = self.font_md.render(placeholder, True, col_txt)
+            screen.blit(cs, (self.code_rect.centerx - cs.get_width() // 2, self.code_rect.centery - cs.get_height() // 2))
+
+            self.btn_apply_code.draw(screen)
+
+            if self.code_status:
+                st = self.font_sm.render(self.code_status, True, (145, 215, 95))
+                screen.blit(st, (self.width // 2 - st.get_width() // 2, 370))
+
+            act_txt = "Активные эффекты: " + (", ".join(self.active_cheats) if self.active_cheats else "нет")
+            act_s = self.font_sm.render(act_txt, True, (180, 176, 170))
+            screen.blit(act_s, (self.width // 2 - act_s.get_width() // 2, 420))
+
+        self.btn_start.draw(screen, True)
+        if error_msg:
+            err = self.font_sm.render(error_msg, True, (245, 95, 95))
+            screen.blit(err, (self.width // 2 - err.get_width() // 2, 632))
 
     def handle_event(self, event):
-        if self.state == "LOBBY":
-            res = self.lobby.handle_event(event)
-            if res == "START":
-                self.start_game()
-            elif res == "ERR_CODE":
-                self.error_msg = "Код должен состоять из 5 цифр!"
-            return
-
         if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
             pos = event.pos
-            if self.promo_move:
-                if 325 <= pos[1] <= 405 and 160 <= pos[0] <= 488:
-                    idx = (pos[0] - 160) // 82
-                    pt = [chess.QUEEN, chess.ROOK, chess.BISHOP, chess.KNIGHT][min(3, max(0, idx))]
-                    m = chess.Move(self.promo_move.from_square, self.promo_move.to_square, promotion=pt)
-                    self.promo_move = None
-                    self.execute_move(m)
-                return
+            self.room_active = self.room_rect.collidepoint(pos) and self.active_tab == 0 and self.mode == "ONLINE"
+            self.code_active = self.code_rect.collidepoint(pos) and self.active_tab == 2
 
-            if self.btn_top_menu.clicked(pos):
-                self.close_cloud()
-                self.state = "LOBBY"
-                return
+            for i, btn in enumerate(self.tab_btns):
+                if btn.clicked(pos):
+                    self.active_tab = i
 
-            if self.state == "PLAYING":
-                if self.btn_top_theme.clicked(pos):
-                    self.lobby.theme_idx = (self.lobby.theme_idx + 1) % len(self.lobby.get_available_themes())
-                    return
-                if self.lobby.mode != "ONLINE" and self.btn_top_restart.clicked(pos):
-                    self.start_game()
-                    return
-                if self.animating or self.board.is_game_over() or self.timeout_winner:
-                    return
-                if (self.lobby.mode == "ONLINE" and self.board.turn != self.player_color) or (self.lobby.mode == "BOT" and self.board.turn == chess.BLACK):
-                    return
-                sq = self.coords_to_sq(*pos)
-                if sq is None:
-                    return
-                for m in self.valid_moves:
-                    if m.to_square == sq:
-                        if m.promotion:
-                            self.promo_move = m
-                        else:
-                            self.execute_move(m)
-                        return
-                p = self.board.piece_at(sq)
-                if p and p.color == self.board.turn:
-                    self.selected_sq = sq
-                    self.valid_moves = [m for m in self.board.legal_moves if m.from_square == sq and (m.promotion is None or m.promotion == chess.QUEEN)]
-                else:
-                    self.selected_sq = None
-                    self.valid_moves = []
+            if self.active_tab == 0:
+                if self.btn_mode_bot.clicked(pos): self.mode = "BOT"
+                elif self.btn_mode_onl.clicked(pos): self.mode = "ONLINE"
+                elif self.btn_mode_loc.clicked(pos): self.mode = "LOCAL"
+                elif self.mode == "BOT":
+                    if self.btn_bot_0.clicked(pos): self.bot_level = 0
+                    elif self.btn_bot_1.clicked(pos): self.bot_level = 1
+                    elif self.btn_bot_2.clicked(pos): self.bot_level = 2
+                elif self.mode == "ONLINE":
+                    if self.btn_role_host.clicked(pos): self.online_role = "HOST"
+                    elif self.btn_role_join.clicked(pos): self.online_role = "JOIN"
 
-def main():
-    app = ChessApp()
-    while True:
-        clock.tick(FPS)
-        for event in pygame.event.get():
-            if event.type == pygame.QUIT:
-                app.close_cloud()
-                pygame.quit()
-                sys.exit()
-            app.handle_event(event)
-        app.update()
-        if app.state == "LOBBY":
-            app.lobby.draw(screen, app.error_msg)
-        else:
-            app.draw_game()
-        pygame.display.flip()
+            elif self.active_tab == 1:
+                for i, b in enumerate(self.time_btns):
+                    if b.clicked(pos):
+                        self.time_idx = i
+                total_themes = len(self.get_available_themes())
+                if self.btn_theme_prev.clicked(pos):
+                    self.theme_idx = (self.theme_idx - 1) % total_themes
+                elif self.btn_theme_next.clicked(pos):
+                    self.theme_idx = (self.theme_idx + 1) % total_themes
 
-if __name__ == "__main__":
-    main()
+            elif self.active_tab == 2:
+                if self.btn_apply_code.clicked(pos):
+                    self.apply_code()
+            if self.btn_start.clicked(pos):
+                return "ERR_CODE" if (self.mode == "ONLINE" and len(self.room_code) != 5) else "START"
+
+        elif event.type == pygame.KEYDOWN:
+            if self.room_active:
+                if event.key == pygame.K_BACKSPACE:
+                    self.room_code = self.room_code[:-1]
+                elif event.unicode.isdigit() and len(self.room_code) < 5:
+                    self.room_code += event.unicode
+            elif self.code_active:
+                if event.key == pygame.K_RETURN:
+                    self.apply_code()
+                elif event.key == pygame.K_BACKSPACE:
+                    self.code_text = self.code_text[:-1]
+                elif event.unicode.isalnum() and len(self.code_text) < 12:
+                    self.code_text += event.unicode.upper()
+        return None
 
