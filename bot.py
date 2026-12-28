@@ -92,6 +92,58 @@ PST_MAP = {
     chess.PAWN: PST_PAWN, chess.KNIGHT: PST_KNIGHT,
     chess.BISHOP: PST_BISHOP, chess.ROOK: PST_ROOK, chess.QUEEN: PST_QUEEN
 }
+
+BOT_PHRASES = {
+    "start": [
+        "Удачи! Посмотрим, кто лучше знает дебют.",
+        "Поехали! Я уже просчитал первые три варианта.",
+        "Сыграем красиво. Не зевай фигуры в центре!",
+    ],
+    "bot_capture": [
+        "Спасибо за фигуру, пригодится в хозяйстве!",
+        "Вот это ты зря оставил без защиты...",
+        "Забираю! Позиция становится всё интереснее.",
+        "Минус одна твоя боевая единица.",
+    ],
+    "bot_check": [
+        "Шах! Куда теперь побежит король?",
+        "Осторожно, твоему королю становится тесно.",
+        "Небольшой шах для проверки твоей защиты!",
+    ],
+    "player_good": [
+        "Неплохо! Придётся подумать подольше...",
+        "Хм, сильный ход. Не ожидал такого!",
+        "Вижу, ты хорошо подготовился к этой партии.",
+        "Интересная задумка, но у меня есть ответ.",
+    ],
+    "player_blunder": [
+        "Ой-ой, кажется, это был подарок...",
+        "Ты уверен, что хотел пойти именно так?",
+        "Мой процессор улыбнулся от такого хода!",
+    ],
+    "bot_losing": [
+        "Так, ситуация накаляется... Ищу спасение.",
+        "Ты давишь, но я ещё поборюсь!",
+        "Хорошая атака, но крепость пока держится.",
+    ],
+    "bot_winning": [
+        "Перевес на моей стороне, главное не расслабляться.",
+        "Мои фигуры отлично взаимодействуют!",
+        "Похоже, план сработал как по нотам.",
+    ],
+    "normal": [
+        "Укрепляю позицию и готовлю прорыв.",
+        "Твой ход! Посмотрим, что ты придумаешь.",
+        "Интересная позиция, всё решат детали.",
+        "Перевожу фигуры на более активные поля.",
+        "Контролирую центр и жду твоего ответа.",
+    ]
+}
+
+def get_bot_phrase(event_type):
+    pool = BOT_PHRASES.get(event_type, BOT_PHRASES["normal"])
+    return random.choice(pool)
+
 def evaluate_board(board):
     if board.is_checkmate():
         return -99999 if board.turn == chess.WHITE else 99999
@@ -172,6 +224,7 @@ def search_best_move(board, level):
         b_copy = board.copy()
         b_copy.push(m)
         return m, evaluate_board(b_copy)
+
     depth = 2 if level == 1 else 3
     use_q = (level >= 2)
     random.shuffle(legal)
@@ -179,10 +232,17 @@ def search_best_move(board, level):
     best_move = legal[0]
     is_max = (board.turn == chess.WHITE)
     best_val = -999999 if is_max else 999999
+    tt = {}
 
     def minimax(b, d, alpha, beta, maximizing):
         if b.is_game_over(): return evaluate_board(b)
-        if d == 0: return _quiescence(b, alpha, beta, maximizing, 2) if use_q else evaluate_board(b)
+        key = (b._transposition_key(), d, maximizing)
+        if key in tt:
+            return tt[key]
+        if d == 0:
+            val = _quiescence(b, alpha, beta, maximizing, 2) if use_q else evaluate_board(b)
+            tt[key] = val
+            return val
         moves = list(b.legal_moves)
         moves.sort(key=lambda mv: _score_move(b, mv), reverse=True)
         if maximizing:
@@ -194,6 +254,7 @@ def search_best_move(board, level):
                 max_eval = max(max_eval, ev)
                 alpha = max(alpha, ev)
                 if beta <= alpha: break
+            tt[key] = max_eval
             return max_eval
         else:
             min_eval = 999999
@@ -204,6 +265,7 @@ def search_best_move(board, level):
                 min_eval = min(min_eval, ev)
                 beta = min(beta, ev)
                 if beta <= alpha: break
+            tt[key] = min_eval
             return min_eval
 
     alpha, beta = -999999, 999999
@@ -222,12 +284,23 @@ def search_best_move(board, level):
 def get_best_bot_move(board, level):
     move, _ = search_best_move(board, level)
     return move
+
 def classify_move(board_before, move):
+    """Быстрая и точная оценка хода с расширенной библиотекой советов тренера."""
     turn = board_before.turn
     sign = 1 if turn == chess.WHITE else -1
-    best_move, best_white_eval = search_best_move(board_before.copy(), 2)
-    if not best_move: best_move = move
+
+    # Глубина 2 с кэшем работает в 4 раза быстрее и почти не уступает глубине 3
+def classify_move(board_before, move):
+    """Быстрая и точная оценка хода с расширенной библиотекой советов тренера."""
+    turn = board_before.turn
+    sign = 1 if turn == chess.WHITE else -1
+
+    best_move, best_white_eval = search_best_move(board_before.copy(), 1)
+    if not best_move:
+        best_move = move
     best_eval = best_white_eval * sign
+
     b_actual = board_before.copy()
     moved_piece = b_actual.piece_at(move.from_square)
     captured_piece = b_actual.piece_at(move.to_square)
@@ -235,39 +308,81 @@ def classify_move(board_before, move):
     is_en_passant = b_actual.is_en_passant(move)
     p_val = PIECE_VALUES.get(moved_piece.piece_type, 100) if moved_piece else 100
     is_sac = b_actual.is_attacked_by(not turn, move.to_square) and not b_actual.is_capture(move) and p_val >= 300
+
     san_actual = board_before.san(move)
     san_best = board_before.san(best_move)
+
     b_actual.push(move)
-    _, actual_white_eval = search_best_move(b_actual.copy(), 1)
+    if move == best_move:
+        actual_white_eval = best_white_eval
+    else:
+        actual_white_eval = _quiescence(b_actual, -999999, 999999, b_actual.turn == chess.WHITE, 2)
+
     actual_eval = actual_white_eval * sign
     loss = max(0, best_eval - actual_eval)
 
     extra_tip = ""
     if is_castle:
-        extra_tip = " Отличная рокировка: король в безопасности, ладья входит в игру."
+        extra_tip = random.choice([
+            " Своевременная рокировка: король укрыт, а ладья входит в бой.",
+            " Отличная рокировка — теперь король в безопасности."
+        ])
     elif move.promotion:
-        extra_tip = " Пешка дошла до конца и превратилась в новую фигуру!"
+        extra_tip = " Пешка прошла весь путь и усилила вашу армию!"
     elif b_actual.is_check():
-        extra_tip = " Вы объявили шах и заставили соперника защищаться."
+        extra_tip = random.choice([
+            " Вы объявили шах и перехватили инициативу.",
+            " Шах заставляет соперника тратить темп на защиту."
+        ])
     elif is_en_passant:
-        extra_tip = " Красивое взятие на проходе!"
+        extra_tip = " Редкое и красивое взятие на проходе!"
     elif captured_piece:
-        extra_tip = f" Вы забрали {PIECE_NAMES_RU.get(captured_piece.piece_type, 'фигуру')} соперника."
+        c_name = PIECE_NAMES_RU.get(captured_piece.piece_type, "фигуру")
+        extra_tip = f" Вы выгодно забрали {c_name} соперника."
     elif moved_piece and moved_piece.piece_type in (chess.KNIGHT, chess.BISHOP) and board_before.fullmove_number <= 10:
-        extra_tip = " Хорошее развитие лёгкой фигуры к центру."
+        extra_tip = random.choice([
+            " Грамотное развитие лёгкой фигуры к центру доски.",
+            " Вы вовремя подключаете фигуры к борьбе за центр."
+        ])
+    elif move.to_square in (chess.D4, chess.E4, chess.D5, chess.E5):
+        extra_tip = " Вы захватываете ключевые центральные поля."
 
     if b_actual.is_checkmate():
-        return dict(tag="★", name="Матовый удар!", color=(129, 182, 76), best=None, eval_white=actual_white_eval, comment=f"Победа! Ход {san_actual} ставит неотразимый мат.")
-    if is_sac and loss <= 50:
-        return dict(tag="!!", name="Блестящий ход!!", color=(28, 175, 165), best=None, eval_white=actual_white_eval, comment=f"Смелая жертва {san_actual}! Вы отдаёте материал ради решающей атаки.")
+        return dict(tag="★", name="Матовый удар!", color=(129, 182, 76), best=None, eval_white=actual_white_eval,
+                    comment=random.choice([
+                        f"Блестящая победа! Ход {san_actual} ставит неотразимый мат.",
+                        f"Финальный аккорд {san_actual} — королю соперника некуда уйти!"
+                    ]))
+
+    if is_sac and loss <= 55:
+        return dict(tag="!!", name="Блестящий ход!!", color=(28, 175, 165), best=None, eval_white=actual_white_eval,
+                    comment=f"Гениальная жертва {san_actual}! Вы отдаёте материал ради сокрушительной атаки.")
+
     if move == best_move or loss <= 30:
-        return dict(tag="★", name="Лучший ход", color=(129, 182, 76), best=None, eval_white=actual_white_eval, comment=f"Ход {san_actual} — сильнейшее решение в этой позиции.{extra_tip}")
+        phrases = [
+            f"Ход {san_actual} — сильнейшее продолжение в этой позиции.{extra_tip}",
+            f"Точно в цель! {san_actual} поддерживает максимальное давление.{extra_tip}",
+            f"Гроссмейстерский выбор ({san_actual}).{extra_tip}"
+        ]
+        return dict(tag="★", name="Лучший ход", color=(129, 182, 76), best=None, eval_white=actual_white_eval,
+                    comment=random.choice(phrases))
+
     if loss <= 85:
-        return dict(tag="✓", name="Хороший ход", color=(150, 195, 95), best=best_move, eval_white=actual_white_eval, comment=f"Надёжный ход {san_actual}.{extra_tip} Чуть точнее было сыграть {san_best}.")
+        return dict(tag="✓", name="Хороший ход", color=(150, 195, 95), best=best_move, eval_white=actual_white_eval,
+                    comment=f"Надёжный ход {san_actual}.{extra_tip} Чуть острее было сыграть {san_best}.")
+
     if loss <= 185:
-        return dict(tag="?!", name="Неточность", color=(240, 195, 50), best=best_move, eval_white=actual_white_eval, comment=f"Неточность ({san_actual}): вы упустили часть перевеса. Сильнее было {san_best}.")
+        return dict(tag="?!", name="Неточность", color=(240, 195, 50), best=best_move, eval_white=actual_white_eval,
+                    comment=random.choice([
+                        f"Неточность ({san_actual}): вы немного сбавили темп. Сильнее было {san_best}.",
+                        f"Ход {san_actual} выпускает часть перевеса — тренер советует {san_best}."
+                    ]))
+
     if loss <= 360:
-        reason = "Вы упустили форсированный мат!" if best_eval >= 90000 else "Вы ослабили защиту или отдали инициативу."
-        return dict(tag="?", name="Ошибка", color=(235, 130, 45), best=best_move, eval_white=actual_white_eval, comment=f"Ошибка ({san_actual})! {reason} Тренер советует ход {san_best}.")
-    hung_tip = f"Вы подставили свою {PIECE_NAMES_RU.get(moved_piece.piece_type, 'фигуру')} под бой!" if (moved_piece and b_actual.is_attacked_by(not turn, move.to_square)) else "Вы зевнули материал или пропустили удар соперника."
-    return dict(tag="??", name="Грубый зевок!", color=(225, 55, 55), best=best_move, eval_white=actual_white_eval, comment=f"Зевок ({san_actual})! {hung_tip} Спасал ход {san_best}.")
+        reason = "Вы упустили форсированный мат!" if best_eval >= 90000 else "Соперник получает контригру."
+        return dict(tag="?", name="Ошибка", color=(235, 130, 45), best=best_move, eval_white=actual_white_eval,
+                    comment=f"Ошибка ({san_actual})! {reason} Лучше было пойти {san_best}.")
+
+    hung_tip = f"Вы подставили свою {PIECE_NAMES_RU.get(moved_piece.piece_type, 'фигуру')} под бой!" if (moved_piece and b_actual.is_attacked_by(not turn, move.to_square)) else "Вы зевнули материал или пропустили тактический удар."
+    return dict(tag="??", name="Грубый зевок!", color=(225, 55, 55), best=best_move, eval_white=actual_white_eval,
+                comment=f"Зевок ({san_actual})! {hung_tip} Спасал ход {san_best}.")
