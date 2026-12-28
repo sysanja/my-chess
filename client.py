@@ -543,7 +543,7 @@ class ChessApp:
         else:
             top_name = "Соперник" if self.lobby.mode == "ONLINE" else "Чёрные"
         bot_name = "Вы (Белые)" if is_w_bottom else ("Вы (Чёрные)" if self.lobby.mode in ["ONLINE", "BOT"] else "Белые")
-              self.draw_player_bar(28, top_name, not is_w_bottom, self.b_time if is_w_bottom else self.w_time, not self.review_mode and disp_board.turn != self.player_color, w_lost if is_w_bottom else b_lost, -diff if is_w_bottom else diff, self.bot_say if self.lobby.mode == "BOT" else "")
+        self.draw_player_bar(28, top_name, not is_w_bottom, self.b_time if is_w_bottom else self.w_time, not self.review_mode and disp_board.turn != self.player_color, w_lost if is_w_bottom else b_lost, -diff if is_w_bottom else diff, self.bot_say if self.lobby.mode == "BOT" else "")
         screen.blit(self._get_cached_board(cur_theme_name, is_w_bottom), (BOARD_X - 4, BOARD_Y - 4))
 
         for sq in ([disp_move.from_square, disp_move.to_square] if disp_move else []):
