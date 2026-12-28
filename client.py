@@ -330,7 +330,7 @@ class ChessApp:
         if send_net and self.lobby.mode == "ONLINE":
             self.send_cloud(move.uci())
             
-def request_hint(self):
+    def request_hint(self):
         if self.hint_move or self.board.is_game_over() or self.animating or self.review_mode:
             return
         if self.lobby.mode in ("ONLINE", "BOT") and self.board.turn != self.player_color:
