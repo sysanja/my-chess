@@ -143,8 +143,7 @@ BOT_PHRASES = {
 def get_bot_phrase(event_type):
     pool = BOT_PHRASES.get(event_type, BOT_PHRASES["normal"])
     return random.choice(pool)
-
-def evaluate_board(board):
+    def evaluate_board(board):
     if board.is_checkmate():
         return -99999 if board.turn == chess.WHITE else 99999
     if board.is_stalemate() or board.is_insufficient_material() or board.can_claim_threefold_repetition():
@@ -286,13 +285,6 @@ def get_best_bot_move(board, level):
     return move
 
 def classify_move(board_before, move):
-    """Быстрая и точная оценка хода с расширенной библиотекой советов тренера."""
-    turn = board_before.turn
-    sign = 1 if turn == chess.WHITE else -1
-
-    # Глубина 2 с кэшем работает в 4 раза быстрее и почти не уступает глубине 3
-def classify_move(board_before, move):
-    """Быстрая и точная оценка хода с расширенной библиотекой советов тренера."""
     turn = board_before.turn
     sign = 1 if turn == chess.WHITE else -1
 
@@ -384,5 +376,5 @@ def classify_move(board_before, move):
                     comment=f"Ошибка ({san_actual})! {reason} Лучше было пойти {san_best}.")
 
     hung_tip = f"Вы подставили свою {PIECE_NAMES_RU.get(moved_piece.piece_type, 'фигуру')} под бой!" if (moved_piece and b_actual.is_attacked_by(not turn, move.to_square)) else "Вы зевнули материал или пропустили тактический удар."
-    return dict(tag="??", name="Грубый зевок!", color=(225, 55, 55), best=best_move, eval_white=actual_white_eval,
+    return dict(tag="??", name="Грубый зевок!", color=(225, 55, 55), best=best_move,eval_white=actual_white_eval,
                 comment=f"Зевок ({san_actual})! {hung_tip} Спасал ход {san_best}.")
