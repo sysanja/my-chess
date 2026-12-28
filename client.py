@@ -324,21 +324,22 @@ class ChessApp:
         elif is_cap:
             if self.sound_on:
                 SND_CAPTURE.play()
-        else:
+           else:
             if self.sound_on:
                 SND_MOVE.play()
         if send_net and self.lobby.mode == "ONLINE":
             self.send_cloud(move.uci())
-     def request_hint(self):
-            if self.hint_move or self.board.is_game_over() or self.animating or self.review_mode:
-                return
-            if self.lobby.mode in ("ONLINE", "BOT") and self.board.turn != self.player_color:
-                return
-            def worker():
-                m = get_best_bot_move(self.board.copy(), 2)
-                if m and self.state == "PLAYING":
-                    self.hint_move = m
-            threading.Thread(target=worker, daemon=True).start()
+            
+def request_hint(self):
+        if self.hint_move or self.board.is_game_over() or self.animating or self.review_mode:
+            return
+        if self.lobby.mode in ("ONLINE", "BOT") and self.board.turn != self.player_color:
+            return
+        def worker():
+            m = get_best_bot_move(self.board.copy(), 2)
+            if m and self.state == "PLAYING":
+                self.hint_move = m
+        threading.Thread(target=worker, daemon=True).start()
 
     def get_captured(self, target_board):
         start = {chess.PAWN: 8, chess.KNIGHT: 2, chess.BISHOP: 2, chess.ROOK: 2, chess.QUEEN: 1}
