@@ -324,7 +324,7 @@ class ChessApp:
         elif is_cap:
             if self.sound_on:
                 SND_CAPTURE.play()
-           else:
+        else:
             if self.sound_on:
                 SND_MOVE.play()
         if send_net and self.lobby.mode == "ONLINE":
